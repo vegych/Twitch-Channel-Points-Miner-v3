@@ -1,0 +1,51 @@
+/**
+ * Классификация лог-события в тип уведомления Telegram.
+ * Набор типов совпадает с чекбоксами панели (TELEGRAM_EVENTS_LIST).
+ *
+ * null — событие служебное (ошибка/служебное), такие шлём всегда,
+ * чтобы не потерять важное при узком фильтре.
+ */
+
+export function classifyTelegramEvent(event: any): string | null {
+  const message = String(event?.message ?? '');
+  const reason = String(event?.reason ?? '').toUpperCase();
+  const category = String(event?.category ?? '').toUpperCase();
+  const level = String(event?.level ?? 'info').toLowerCase();
+
+  if (event?.mention) return 'CHAT_MENTION';
+
+  switch (reason) {
+    case 'WATCH':
+      return 'GAIN_FOR_WATCH';
+    case 'CLAIM':
+      return 'BONUS_CLAIM';
+    case 'WATCH_STREAK':
+      return 'STREAK';
+    case 'RAID':
+      return 'RAID';
+    default:
+      break;
+  }
+
+  if (category === 'DROP') {
+    return /claim/i.test(message) ? 'DROP_CLAIM' : 'DROP_PROGRESS';
+  }
+
+  if (category === 'BET') {
+    if (message.includes('Предикшн открыт')) return 'PREDICTION_START';
+    if (message.includes('Ставка выиграла')) return 'BET_WIN';
+    if (message.includes('Ставка проиграла')) return 'BET_LOSE';
+    if (message.includes('Ставки закрыты')) return 'PREDICTION_START';
+    if (message.includes('Ставка ')) return 'PREDICTION_START';
+    return null;
+  }
+
+  if (message.includes('is Online!')) return 'STREAMER_ONLINE';
+  if (message.includes('is Offline!')) return 'STREAMER_OFFLINE';
+  if (/рейд/i.test(message)) return 'RAID';
+
+  // Предупреждения и ошибки не фильтруем.
+  if (level === 'warn' || level === 'error') return null;
+
+  return null;
+}

@@ -1,0 +1,236 @@
+/**
+ * Telegram-бот панели: дублирует логи в чат и открывает Mini App кнопкой.
+ *
+ * Long polling: только исходящие запросы, входящих портов не требует.
+ * Логи идут ровно теми строками, что и в панель — без перегруппировок.
+ */
+
+export interface BotHandlers {
+  /** Аварийный стоп/старт: единственное, что удобнее в чате, чем в приложении. */
+  pause?: () => Promise<string>;
+  resume?: () => Promise<string>;
+}
+
+export interface TelegramBotOptions {
+  token: string;
+  /** Куда дублировать логи. Пусто — бот только отвечает на команды. */
+  chatId?: string;
+  /** Кому можно управлять. Пусто — всем (не рекомендуется). */
+  allowedIds?: number[];
+  /** HTTPS-адрес панели для кнопки web_app. */
+  miniAppUrl?: string;
+  handlers: BotHandlers;
+  /** Фильтр событий: какие типы отправлять (читается из config.json). */
+  isEventEnabled?: (event: any) => Promise<boolean>;
+}
+
+interface TelegramUpdate {
+  update_id: number;
+  message?: {
+    chat: { id: number };
+    from?: { id: number; username?: string };
+    text?: string;
+  };
+}
+
+const API = 'https://api.telegram.org';
+
+export class TelegramBot {
+  private offset = 0;
+  private running = false;
+  private pollTimer: NodeJS.Timeout | null = null;
+  private queue: Array<{ chatId: string; text: string; keyboard?: unknown }> = [];
+  private draining = false;
+
+  constructor(private readonly options: TelegramBotOptions) {}
+
+  get enabled(): boolean {
+    return Boolean(this.options.token);
+  }
+
+  start(): void {
+    if (!this.enabled || this.running) return;
+    this.running = true;
+
+    void this.setup();
+    void this.pollLoop();
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  /**
+   * Вызывается из bus. Шлём только готовые строки логов (type === 'log'),
+   * структурные события (points/bet/claim) не дублируем.
+   */
+  async notify(event: { type?: string; message?: string }): Promise<void> {
+    if (!this.options.chatId) return;
+    if (event?.type !== 'log') return;
+
+    const text = String(event.message ?? '').trim();
+    if (!text) return;
+
+    if (this.options.isEventEnabled) {
+      const enabled = await this.options.isEventEnabled(event).catch(() => true);
+      if (!enabled) return;
+    }
+
+    this.enqueue(String(this.options.chatId), text);
+  }
+
+  // ---------------------------------------------------------------- настройка
+
+  private async setup(): Promise<void> {
+    try {
+      await this.call('setMyCommands', {
+        commands: [
+          { command: 'panel', description: 'Открыть панель' },
+          { command: 'pause', description: 'Остановить фарм' },
+          { command: 'resume', description: 'Запустить фарм' },
+        ],
+      });
+
+      if (this.options.miniAppUrl) {
+        await this.call('setChatMenuButton', {
+          menu_button: JSON.stringify({
+            type: 'web_app',
+            text: 'Панель',
+            web_app: { url: this.options.miniAppUrl },
+          }),
+        });
+      }
+    } catch (err) {
+      console.warn(`[telegram] setup: ${(err as Error).message}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- polling
+
+  private async pollLoop(): Promise<void> {
+    if (!this.running) return;
+
+    try {
+      const updates = await this.call<TelegramUpdate[]>('getUpdates', {
+        offset: this.offset,
+        timeout: 25,
+        allowed_updates: ['message'],
+      });
+
+      for (const update of updates ?? []) {
+        this.offset = update.update_id + 1;
+        await this.handleUpdate(update);
+      }
+    } catch (err) {
+      console.warn(`[telegram] poll: ${(err as Error).message}`);
+      await sleep(3000);
+    }
+
+    if (!this.running) return;
+    this.pollTimer = setTimeout(() => void this.pollLoop(), 250);
+    this.pollTimer.unref?.();
+  }
+
+  private async handleUpdate(update: TelegramUpdate): Promise<void> {
+    const message = update.message;
+    if (!message?.text) return;
+
+    const chatId = String(message.chat.id);
+    const userId = message.from?.id;
+    const allowed = this.options.allowedIds ?? [];
+
+    if (allowed.length > 0 && (!userId || !allowed.includes(userId))) {
+      await this.send(chatId, '⛔ Нет доступа');
+      return;
+    }
+
+    const command = message.text.trim().split(/\s+/)[0].toLowerCase();
+
+    switch (command) {
+      case '/start':
+        await this.send(
+          chatId,
+          '<b>Twitch Miner</b>\n\nПанель — кнопка ниже.\n/pause — стоп\n/resume — старт',
+          this.panelKeyboard(),
+        );
+        return;
+      case '/panel':
+        if (!this.options.miniAppUrl) {
+          await this.send(chatId, 'Mini App не настроен: задайте MINIAPP_URL (HTTPS)');
+          return;
+        }
+        await this.send(chatId, 'Открыть панель:', this.panelKeyboard());
+        return;
+      case '/pause':
+        await this.send(chatId, this.options.handlers.pause ? await this.options.handlers.pause() : 'Не поддерживается');
+        return;
+      case '/resume':
+        await this.send(chatId, this.options.handlers.resume ? await this.options.handlers.resume() : 'Не поддерживается');
+        return;
+      default:
+        // Логи идут сами; на прочие команды не отвечаем, чтобы не засорять чат.
+        return;
+    }
+  }
+
+  private panelKeyboard(): unknown | undefined {
+    if (!this.options.miniAppUrl) return undefined;
+    return {
+      inline_keyboard: [[{ text: '📊 Открыть панель', web_app: { url: this.options.miniAppUrl } }]],
+    };
+  }
+
+  // ---------------------------------------------------------------- отправка
+
+  private enqueue(chatId: string, text: string): void {
+    if (this.queue.length > 200) this.queue.shift();
+    this.queue.push({ chatId, text });
+    void this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+
+    while (this.queue.length > 0) {
+      const item = this.queue.shift() as { chatId: string; text: string; keyboard?: unknown };
+      try {
+        await this.send(item.chatId, item.text, item.keyboard);
+      } catch {
+        // сеть/лимиты Telegram — не роняем очередь
+      }
+      await sleep(1000);
+    }
+
+    this.draining = false;
+  }
+
+  private async send(chatId: string, text: string, keyboard?: unknown): Promise<void> {
+    await this.call('sendMessage', {
+      chat_id: chatId,
+      text: text.slice(0, 4000),
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
+  }
+
+  private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+    const res = await fetch(`${API}/bot${this.options.token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(35_000),
+    });
+
+    const data = (await res.json()) as { ok: boolean; result?: T; description?: string };
+    if (!data.ok) throw new Error(data.description ?? `Telegram ${res.status}`);
+    return data.result as T;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

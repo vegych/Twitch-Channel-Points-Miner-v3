@@ -1,0 +1,201 @@
+/**
+ * Учёт начислений: «сколько нафармлено сегодня» и история баланса.
+ *
+ * Раньше pointsToday жил только в браузере: любой опрос статусов обнулял его,
+ * а после перезапуска панели он пропадал. Теперь источник правды — сервер:
+ * каждое событие points-earned пишется в points.json, агрегаты считаются из него.
+ */
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { emitEvent, log } from './bus';
+
+export interface PointsEvent {
+  at: string;
+  accountId: string;
+  login: string;
+  delta: number;
+  reason: string;
+  balance: number;
+}
+
+export interface HistoryPoint {
+  date: string;
+  fullTime: string;
+  points: number;
+  event: string | null;
+  reason: string;
+  login?: string;
+}
+
+const MAX_EVENTS = 50_000;
+const WRITE_DEBOUNCE_MS = 4000;
+
+export class PointsStats {
+  private events: PointsEvent[] = [];
+  private loaded = false;
+  private writeTimer: NodeJS.Timeout | null = null;
+  private dirty = false;
+
+  constructor(private readonly file: string) {}
+
+  async load(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+
+    try {
+      const raw = await fs.readFile(this.file, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.events)) this.events = parsed.events;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log('warn', `[stats] не удалось прочитать ${this.file}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** Записать начисление из PubSub. */
+  async add(event: Omit<PointsEvent, 'at'> & { at?: string }): Promise<void> {
+    await this.load();
+
+    this.events.push({ ...event, at: event.at ?? new Date().toISOString() });
+    if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
+
+    this.dirty = true;
+    this.scheduleWrite();
+
+    emitEvent({
+      type: 'points-stats',
+      accountId: event.accountId,
+      channelLogin: event.login,
+      today: this.today(event.accountId).total,
+    });
+  }
+
+  /** Сколько заработано за сегодня (UTC, как в TCPM-графике). */
+  today(accountId: string): { total: number; byChannel: Record<string, number>; byReason: Record<string, number> } {
+    const day = new Date().toISOString().slice(0, 10);
+    const byChannel: Record<string, number> = {};
+    const byReason: Record<string, number> = {};
+    let total = 0;
+
+    for (const event of this.events) {
+      if (event.accountId !== accountId) continue;
+      if (event.at.slice(0, 10) !== day) continue;
+
+      total += event.delta;
+      byChannel[event.login] = (byChannel[event.login] ?? 0) + event.delta;
+      byReason[event.reason] = (byReason[event.reason] ?? 0) + event.delta;
+    }
+
+    return { total, byChannel, byReason };
+  }
+
+  /** Баланс на конец каждого дня — то, что рисует график панели. */
+  series(accountId: string, days = 30): Array<{ date: string; points: number }> {
+    const perDay = new Map<string, number>();
+
+    for (const event of this.events) {
+      if (event.accountId !== accountId) continue;
+      perDay.set(event.at.slice(0, 10), event.balance);
+    }
+
+    return [...perDay.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-days)
+      .map(([date, points]) => ({ date, points }));
+  }
+
+  /** История для графика: формат HistoryPoint панели. */
+  history(accountId: string, limit = 200): HistoryPoint[] {
+    return this.events
+      .filter((event) => event.accountId === accountId)
+      .slice(-limit)
+      .map((event) => {
+        const at = new Date(event.at);
+        return {
+          date: at.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+          fullTime: `${at.toLocaleTimeString('en-GB')} ${at.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`,
+          points: event.balance,
+          event: `${event.delta > 0 ? '+' : ''}${event.delta} - ${event.reason}`,
+          reason: event.reason,
+          login: event.login,
+        };
+      });
+  }
+
+  /**
+   * Стрик: Twitch не отдаёт длину серии. Единственный достоверный источник —
+   * событие points-earned с reason_code WATCH_STREAK. Поэтому возвращаем
+   * «получен ли сегодня» и сколько разных дней вообще был бонус.
+   */
+  streaks(accountId: string): Record<string, { today: boolean; days: number; lastAt: string | null }> {
+    const today = new Date().toISOString().slice(0, 10);
+    const byChannel = new Map<string, { today: boolean; days: Set<string>; lastAt: string | null }>();
+
+    for (const event of this.events) {
+      if (event.accountId !== accountId || event.reason !== 'WATCH_STREAK') continue;
+
+      const entry = byChannel.get(event.login) ?? { today: false, days: new Set<string>(), lastAt: null };
+      const day = event.at.slice(0, 10);
+      entry.days.add(day);
+      if (day === today) entry.today = true;
+      if (!entry.lastAt || event.at > entry.lastAt) entry.lastAt = event.at;
+      byChannel.set(event.login, entry);
+    }
+
+    const out: Record<string, { today: boolean; days: number; lastAt: string | null }> = {};
+    for (const [login, value] of byChannel) {
+      out[login] = { today: value.today, days: value.days.size, lastAt: value.lastAt };
+    }
+    return out;
+  }
+
+  /** Всё, что нужно панели одним вызовом. */
+  summary(accountId: string) {
+    const today = this.today(accountId);
+    const last = this.events.filter((event) => event.accountId === accountId).slice(-1)[0];
+    const series = this.series(accountId);
+
+    return {
+      today: today.total,
+      byChannel: today.byChannel,
+      byReason: today.byReason,
+      series,
+      history: this.history(accountId),
+      streaks: this.streaks(accountId),
+      lastBalance: last?.balance ?? null,
+      lastBalanceAt: last?.at ?? null,
+      totalEarned: this.events
+        .filter((event) => event.accountId === accountId)
+        .reduce((sum, event) => sum + event.delta, 0),
+    };
+  }
+
+  private scheduleWrite(): void {
+    if (this.writeTimer) return;
+
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null;
+      void this.flush();
+    }, WRITE_DEBOUNCE_MS);
+    this.writeTimer.unref?.();
+  }
+
+  async flush(): Promise<void> {
+    if (!this.dirty) return;
+    this.dirty = false;
+
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    const json = JSON.stringify({ events: this.events }, null, 0);
+
+    try {
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      await fs.writeFile(tmp, json, 'utf8');
+      await fs.rename(tmp, this.file);
+    } catch (err) {
+      this.dirty = true;
+      log('warn', `[stats] не удалось сохранить ${this.file}: ${(err as Error).message}`);
+    }
+  }
+}

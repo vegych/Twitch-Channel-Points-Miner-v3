@@ -1,0 +1,139 @@
+/** История ставок на диск (JSON) + честная статистика ROI. */
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+export type BetStatus = 'pending' | 'won' | 'lost' | 'refunded' | 'canceled';
+
+export interface BetRecord {
+  id: string;
+  accountId: string;
+  channelLogin: string;
+  eventId: string;
+  eventTitle: string;
+  outcomeId: string;
+  outcomeTitle: string;
+  points: number;
+  odds: number;
+  probability: number;
+  confidence: number;
+  reason: string;
+  model: string;
+  placedAt: string;
+  status: BetStatus;
+  payout: number | null;
+  resolvedAt: string | null;
+}
+
+export interface BetStats {
+  total: number;
+  pending: number;
+  won: number;
+  lost: number;
+  staked: number;
+  returned: number;
+  profit: number;
+  roi: number;
+  winRate: number;
+}
+
+export class BetStore {
+  private bets: BetRecord[] = [];
+  private loaded = false;
+  private pendingWrite: Promise<void> = Promise.resolve();
+
+  constructor(private readonly file: string) {}
+
+  async load(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      const raw = await fs.readFile(this.file, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) this.bets = parsed;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`[bets] не удалось прочитать ${this.file}:`, (err as Error).message);
+      }
+    }
+  }
+
+  async add(bet: Omit<BetRecord, 'id' | 'placedAt' | 'status' | 'payout' | 'resolvedAt'>): Promise<BetRecord> {
+    await this.load();
+    const record: BetRecord = {
+      ...bet,
+      id: randomUUID(),
+      placedAt: new Date().toISOString(),
+      status: 'pending',
+      payout: null,
+      resolvedAt: null,
+    };
+    this.bets.unshift(record);
+    if (this.bets.length > 5000) this.bets.length = 5000;
+    await this.persist();
+    return record;
+  }
+
+  async resolve(eventId: string, winningOutcomeId: string | null, canceled = false): Promise<BetRecord[]> {
+    await this.load();
+    const touched: BetRecord[] = [];
+
+    for (const bet of this.bets) {
+      if (bet.eventId !== eventId || bet.status !== 'pending') continue;
+
+      if (canceled || !winningOutcomeId) {
+        bet.status = 'refunded';
+        bet.payout = bet.points;
+      } else if (bet.outcomeId === winningOutcomeId) {
+        bet.status = 'won';
+        bet.payout = Math.round(bet.points * bet.odds);
+      } else {
+        bet.status = 'lost';
+        bet.payout = 0;
+      }
+      bet.resolvedAt = new Date().toISOString();
+      touched.push(bet);
+    }
+
+    if (touched.length) await this.persist();
+    return touched;
+  }
+
+  list(accountId?: string, limit = 100): BetRecord[] {
+    const source = accountId ? this.bets.filter((b) => b.accountId === accountId) : this.bets;
+    return source.slice(0, limit);
+  }
+
+  stats(accountId?: string): BetStats {
+    const source = accountId ? this.bets.filter((b) => b.accountId === accountId) : this.bets;
+    const settled = source.filter((b) => b.status === 'won' || b.status === 'lost');
+
+    const staked = settled.reduce((sum, b) => sum + b.points, 0);
+    const returned = settled.reduce((sum, b) => sum + (b.payout ?? 0), 0);
+    const won = settled.filter((b) => b.status === 'won').length;
+
+    return {
+      total: source.length,
+      pending: source.filter((b) => b.status === 'pending').length,
+      won,
+      lost: settled.filter((b) => b.status === 'lost').length,
+      staked,
+      returned,
+      profit: returned - staked,
+      roi: staked > 0 ? Number((((returned - staked) / staked) * 100).toFixed(2)) : 0,
+      winRate: settled.length > 0 ? Number(((won / settled.length) * 100).toFixed(1)) : 0,
+    };
+  }
+
+  private async persist(): Promise<void> {
+    const write = async () => {
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(this.bets, null, 2), 'utf8');
+      await fs.rename(tmp, this.file);
+    };
+    this.pendingWrite = this.pendingWrite.then(write, write);
+    await this.pendingWrite;
+  }
+}

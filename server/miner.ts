@@ -1,0 +1,1261 @@
+/**
+ * Автоматика: сундуки, дропсы, онлайн-статусы, предикшны и ИИ-ставки.
+ *
+ * Формат логов повторяет TCPM:
+ *   🚀 +10 → streamer_a (2.05M points) - Reason: WATCH.
+ *   📦 Claim Mailbox (Mailbox) 120/120 (100%)
+ *   🥳 streamer_two (898.7k points) is Online!
+ *
+ * Все строки — следствие реальных событий Twitch (PubSub) или реального
+ * опроса статусов. Таймеры ничего не «рисуют».
+ */
+
+import { ConfigStore, PanelConfig, AccountRecord, accountToken } from './store';
+import { AccountRegistry, StatusMonitor, deviceIdFor } from './monitor';
+import { TwitchGql, isTokenRejected } from './twitch/gql';
+import type { StreamStatus } from './twitch/gql';
+import { TwitchPubSub, playbackTopic, pointsTopic, predictionTopic, raidTopic } from './twitch/pubsub';
+import type { ClaimAvailable, PointsEarned, PredictionEvent } from './twitch/pubsub';
+import { TwitchChat } from './ai/chat';
+import { AiAdvisor, NullAdvisor, PredictionAdvice } from './ai/advisor';
+import { computeStrategyBet, oddsFor, stakeFor, MIN_TWITCH_BET } from './ai/strategy';
+import { resolveStreamerSettings, orderByPriority } from './streamer-settings';
+import type { BetConfig, Priority, StreamerSettings } from './streamer-settings';
+import { BetStore } from './bets';
+import { PointsStats } from './points-stats';
+import { DropsTracker } from './drops';
+import { WatchService } from './watch';
+import type { WatchTarget } from './watch';
+import { emitEvent, log } from './bus';
+import { streamerWithPoints } from './format';
+
+interface MinerDeps {
+  store: ConfigStore;
+  registry: AccountRegistry;
+  monitor: StatusMonitor;
+  advisor: AiAdvisor | NullAdvisor;
+  bets: BetStore;
+  points: PointsStats;
+}
+
+interface TrackedChannel {
+  login: string;
+  channelId: string;
+  streamId: string | null;
+  game: string | null;
+  gameId: string | null;
+}
+
+export class AccountRuntime {
+  readonly gql: TwitchGql;
+  readonly pubsub: TwitchPubSub;
+  readonly chat: TwitchChat;
+  readonly drops: DropsTracker;
+
+  private userId: string | null = null;
+  private tracked = new Map<string, TrackedChannel>();
+  private online = new Map<string, boolean>();
+  private claimedChests = new Set<string>();
+  private handledEvents = new Set<string>();
+  private lastDropsAt = 0;
+  private stopped = false;
+  private startPromise: Promise<void> | null = null;
+  private watchService: WatchService | null = null;
+  private watchTimer: NodeJS.Timeout | null = null;
+  private watching = false;
+  private pointsByLogin = new Map<string, number>();
+  private watchErrors = new Map<string, { at: number; reason: string }>();
+  /**
+   * Watch streak: бонус дают за первые минуты после выхода в эфир.
+   * TCPM ставит watch_streak_missing=True при старте стрима и снимает по WATCH_STREAK.
+   */
+  private streakPending = new Map<string, { since: number; watchedMs: number }>();
+  private joinedRaids = new Set<string>();
+  /** Когда последний раз писали «is Online!» — чтобы не спамить при рестартах стрима. */
+  private onlineLoggedAt = new Map<string, number>();
+  /** Пауза между попытками claim по одному каналу. */
+  private lastClaimAt = new Map<string, number>();
+  /** Антидубль упоминаний: канал+автор → время последнего уведомления. */
+  private mentionCooldown = new Map<string, number>();
+  /** Закрепление: кампания дропса → канал, через который качаем прогресс. */
+  private campaignChannel = new Map<string, string>();
+  /** Держим выбранные каналы дольше одного тика — иначе просмотр не накапливается. */
+  private currentTargets: WatchTarget[] = [];
+  private targetsUntil = 0;
+
+  constructor(
+    private account: AccountRecord,
+    private config: PanelConfig,
+    private readonly deps: MinerDeps,
+  ) {
+    this.gql = new TwitchGql(deviceIdFor(account), accountToken(account));
+    this.chat = new TwitchChat({
+      selfLogin: account.username,
+      mentionWithoutAt: Boolean((config.minerSettings as Record<string, any> | undefined)?.disableAtInNickname),
+      onMention: ({ channel, user, text }) => this.handleMention(channel, user, text),
+    });
+    this.pubsub = new TwitchPubSub({
+      authToken: async () => {
+        const current = await this.deps.registry.find(this.account.id);
+        return current ? accountToken(current) : null;
+      },
+      onLog: (level, message) => log(level, `[${this.account.username}] ${message}`, { accountId: this.account.id }),
+      debugUnknown: process.env.PUBSUB_DEBUG === 'true',
+    });
+    this.drops = new DropsTracker({
+      accountId: account.id,
+      username: account.username,
+      autoClaim: this.claimDropsEnabled(),
+    });
+  }
+
+  get accountId(): string {
+    return this.account.id;
+  }
+
+  /** Диагностика планировщика просмотра: приоритет, очередь, дропсы, цели. */
+  watchStatus() {
+    // Показываем реальный план (один закреплённый канал на кампанию),
+    // а не все каналы, где эта кампания доступна.
+    const plan = this.preferredDropPlan();
+
+    return {
+      priority: (this.config.minerSettings?.priority as Priority[] | undefined) ?? ['STREAK', 'DROPS', 'ORDER'],
+      watchOrder: String(this.config.minerSettings?.watchOrder ?? 'POINTS_DESC'),
+      targets: this.currentTargets.map((target) => target.login),
+      streakQueue: [...this.streakPending.keys()]
+        .map((channelId) => this.tracked.get(channelId)?.login)
+        .filter(Boolean),
+      dropsPlan: [...plan.entries()].map(([login, value]) => ({
+        login,
+        campaignId: value.campaignId,
+        remainingMinutes: value.remainingMinutes,
+      })),
+      /** Закреплённые каналы: кампания → канал (один на кампанию). */
+      campaignChannels: [...this.campaignChannel.entries()],
+      dropsProgress: this.drops.snapshot().map((drop) => ({
+        campaign: drop.campaignName,
+        name: drop.name,
+        watched: drop.watchedMinutes,
+        required: drop.requiredMinutes,
+        percent: drop.percent,
+        channels: drop.channelLogins,
+      })),
+    };
+  }
+
+  start(): Promise<void> {
+    this.startPromise ??= this.startInternal();
+    return this.startPromise;
+  }
+
+  private async startInternal(): Promise<void> {
+    const me = await this.gql.fetchCurrentUser();
+    if (!me) throw new Error('Twitch не вернул профиль — токен недействителен');
+    this.userId = me.id;
+
+    this.wireEvents();
+    this.pubsub.connect();
+    await this.pubsub.setTopics([pointsTopic(me.id)]);
+    this.chat.connect();
+
+    this.watchService = new WatchService(this.gql, me.id);
+    this.startWatchLoop();
+
+    log('success', `[${this.account.username}] монитор запущен (user_id ${me.id})`, {
+      accountId: this.account.id,
+    });
+    emitEvent({ type: 'state', accountId: this.account.id, state: 'running' });
+  }
+
+  private startWatchLoop(): void {
+    this.stopWatchLoop();
+    const tickMs = Math.max(10, Number(this.config.minerSettings?.watchTickSeconds ?? 20)) * 1000;
+
+    this.watchTimer = setInterval(() => {
+      void this.watchTick();
+    }, tickMs);
+    this.watchTimer.unref?.();
+  }
+
+  private stopWatchLoop(): void {
+    if (this.watchTimer) clearInterval(this.watchTimer);
+    this.watchTimer = null;
+  }
+
+  /**
+   * Watch-time: Twitch начисляет баллы только за реальный просмотр.
+   * TCPM держит максимум 2 канала — повторяем это ограничение.
+   */
+  private async watchTick(): Promise<void> {
+    if (this.stopped || this.watching) return;
+    if (this.config.minerSettings?.watchEnabled === false) return;
+    if (!this.watchService) return;
+
+    // Держим пару каналов фиксированной, пока не истечёт окно просмотра:
+    // Twitch засчитывает только непрерывные минуты, а не «перескоки» раз в 20 с.
+    const now = Date.now();
+    let targets = this.currentTargets.filter((target) => this.online.get(target.channelId) && target.streamId);
+
+    if (now >= this.targetsUntil || targets.length < this.currentTargets.length) {
+      targets = this.pickWatchTargets();
+      this.currentTargets = targets;
+      const holdSeconds = Math.max(120, Number(this.config.minerSettings?.watchHoldSeconds ?? 360));
+      this.targetsUntil = now + holdSeconds * 1000;
+    }
+
+    if (targets.length === 0) return;
+
+    const debug = process.env.WATCH_DEBUG === 'true';
+    if (debug) log('info', `[watch] цели: ${targets.map((target) => target.login).join(', ')}`);
+
+    this.watching = true;
+    try {
+      for (const target of targets) {
+        const result = await this.watchService.watch(target).catch((err: any) => ({
+          ok: false,
+          reason: String(err?.cause?.code ?? err?.code ?? err?.message ?? 'unknown'),
+        }));
+
+        if (!result.ok) {
+          this.reportWatchError(target.login, result.reason ?? 'неизвестно');
+          if (debug) log('info', `[watch] ${target.login}: отказ — ${result.reason ?? '?'}`);
+        } else {
+          this.watchErrors.delete(target.login);
+          this.trackStreakWatch(target.channelId);
+          if (debug) log('info', `[watch] ${target.login}: ok`);
+        }
+      }
+    } finally {
+      this.watching = false;
+    }
+  }
+
+  private pickWatchTargets(): WatchTarget[] {
+    const priority = (this.config.minerSettings?.priority as Priority[] | undefined) ?? ['STREAK', 'DROPS', 'ORDER'];
+    const plan = this.preferredDropPlan();
+
+    const live = [...this.tracked.values()].filter((channel) => this.online.get(channel.channelId) && channel.streamId);
+
+    const info = live.map((channel) => ({
+      login: channel.login,
+      isLive: true,
+      points: this.pointsByLogin.get(channel.login.toLowerCase()) ?? 0,
+      // Только кампании с requirementType=WATCH: SUB-кампании смотреть бесполезно.
+      hasPendingDrops: plan.has(channel.login.toLowerCase()),
+      hasStreak:
+        this.streakPending.has(channel.channelId) &&
+        this.settingsFor(channel.login).watchStreak !== false,
+    }));
+
+    // Оба слота — на стрики, причём по кругу: первым идёт канал, который
+    // мы меньше всего смотрели с момента выхода в эфир.
+    const streakWatched = new Map<string, number>();
+    for (const channel of live) {
+      const pending = this.streakPending.get(channel.channelId);
+      if (pending && this.settingsFor(channel.login).watchStreak !== false) {
+        streakWatched.set(channel.login.toLowerCase(), pending.watchedMs);
+      }
+    }
+
+    const ordered = orderByPriority(info, priority);
+
+    // Делим на две группы, чтобы не перемешивать стрики с дропсами.
+    const streakItems = ordered.filter((item) => streakWatched.has(item.login.toLowerCase()));
+    const restItems = ordered.filter((item) => !streakWatched.has(item.login.toLowerCase()));
+
+    streakItems.sort((a, b) => {
+      const left = streakWatched.get(a.login.toLowerCase()) ?? 0;
+      const right = streakWatched.get(b.login.toLowerCase()) ?? 0;
+      if (left !== right) return left - right;
+      // При равном прогрессе (например, после рестарта) — канал с бо́льшим балансом.
+      return b.points - a.points;
+    });
+
+    // Внутри группы DROPS — сначала канал, которому меньше осталось до награды.
+    const orderItems = restItems.filter((item) => !plan.has(item.login.toLowerCase()));
+
+    this.applyWatchOrder(orderItems);
+
+    // Порядок слотов:
+    //   1. стрики (каналы, которые ещё и двигают кампанию, — впереди);
+    //   2. гарантия дропа: если среди выбранных нет ни одного канала активной
+    //      кампании, последний слот отдаём самому «горящему» закреплённому каналу;
+    //   3. если стриков нет — слоты под дропсы, по одному каналу на кампанию;
+    //   4. остаток — обычный просмотр в выбранном порядке.
+    // Так стрики не теряются (drop-канал всё равно получает минуты стрика),
+    // но и кампания не стоит на месте, пока очередь стриков не опустеет.
+    const streakDrop = streakItems.filter((item) => plan.has(item.login.toLowerCase()));
+    const streakPlain = streakItems.filter((item) => !plan.has(item.login.toLowerCase()));
+    const orderedStreaks = [...streakDrop, ...streakPlain];
+    const dropTargets = [...plan.entries()].sort((a, b) => a[1].remainingMinutes - b[1].remainingMinutes);
+
+    const picked: string[] = [];
+    const add = (login: string | null | undefined) => {
+      if (!login || picked.length >= 2 || picked.includes(login)) return;
+      picked.push(login);
+    };
+
+    for (const item of orderedStreaks) {
+      add(item.login);
+      if (picked.length >= 2) break;
+    }
+
+    const coversCampaign = picked.some((login) => plan.has(login.toLowerCase()));
+    if (!coversCampaign && dropTargets.length > 0 && picked.length > 0) {
+      const [bestLogin] = dropTargets[0];
+      if (!picked.includes(bestLogin)) picked[picked.length - 1] = bestLogin;
+    }
+
+    for (const [login] of dropTargets) {
+      add(login);
+      if (picked.length >= 2) break;
+    }
+
+    for (const item of orderItems) {
+      add(item.login);
+      if (picked.length >= 2) break;
+    }
+
+    return picked.map((login) => {
+      const channel = live.find((candidate) => candidate.login === login) as (typeof live)[number];
+      return {
+        login: channel.login,
+        channelId: channel.channelId,
+        streamId: channel.streamId as string,
+        game: channel.game,
+        gameId: channel.gameId,
+      };
+    });
+  }
+
+  /** Упоминания в чате: не чаще одного раза в минуту на пару канал+автор. */
+  private handleMention(channel: string, user: string, text: string): void {
+    const key = `${channel}:${user}`.toLowerCase();
+    const now = Date.now();
+    if (now - (this.mentionCooldown.get(key) ?? 0) < 60_000) return;
+    this.mentionCooldown.set(key, now);
+
+    log('info', `💬 Упоминание · ${channel}: ${user}: ${text}`.slice(0, 300), {
+      category: 'SYSTEM',
+      accountId: this.account.id,
+      channelLogin: channel,
+      mention: true,
+    });
+  }
+
+  /**
+   * План дропсов с закреплением канала за кампанией.
+   *
+   * Прогресс кампании всё равно идёт только с одного канала, поэтому
+   * переключаться между каналами одной кампании бессмысленно: выбираем
+   * один и держим его, пока он в эфире и награда не получена.
+   */
+  private preferredDropPlan(): Map<string, { campaignId: string; remainingMinutes: number }> {
+    const plan = this.drops.watchPlan();
+
+    const liveLogins = new Set(
+      [...this.tracked.values()]
+        .filter((channel) => this.online.get(channel.channelId) && channel.streamId)
+        .map((channel) => channel.login.toLowerCase()),
+    );
+
+    const byCampaign = new Map<string, string[]>();
+    for (const [login, value] of plan) {
+      if (!liveLogins.has(login)) continue;
+      const list = byCampaign.get(value.campaignId) ?? [];
+      list.push(login);
+      byCampaign.set(value.campaignId, list);
+    }
+
+    // Кампания закончилась/пропала — снимаем закрепление.
+    for (const campaignId of [...this.campaignChannel.keys()]) {
+      if (!byCampaign.has(campaignId)) this.campaignChannel.delete(campaignId);
+    }
+
+    const result = new Map<string, { campaignId: string; remainingMinutes: number }>();
+    for (const [campaignId, logins] of byCampaign) {
+      const pinned = this.campaignChannel.get(campaignId);
+      const chosen = pinned && logins.includes(pinned) ? pinned : logins[0];
+      if (!chosen) continue;
+
+      this.campaignChannel.set(campaignId, chosen);
+      const value = plan.get(chosen);
+      if (value) result.set(chosen, value);
+    }
+
+    return result;
+  }
+
+  /** Дата подписки на канал (мс), 0 если неизвестна. */
+  private followedAt(login: string): number {
+    const streamers = (this.account.streamers ?? []) as Array<Record<string, any>>;
+    const item = streamers.find((streamer) => String(streamer.name ?? '').toLowerCase() === login.toLowerCase());
+    const raw = item?.followedAt;
+    const ts = raw ? Date.parse(String(raw)) : NaN;
+    return Number.isFinite(ts) ? ts : 0;
+  }
+
+  /** Порядок обычного просмотра (когда стрики и дропсы уже отработаны). */
+  private applyWatchOrder(items: Array<{ login: string; points: number }>): void {
+    const mode = String(this.config.minerSettings?.watchOrder ?? 'POINTS_DESC').toUpperCase();
+
+    switch (mode) {
+      case 'POINTS_ASC':
+        items.sort((a, b) => a.points - b.points);
+        break;
+      case 'FOLLOWED_NEW':
+        items.sort((a, b) => this.followedAt(b.login) - this.followedAt(a.login));
+        break;
+      case 'FOLLOWED_OLD':
+        items.sort((a, b) => this.followedAt(a.login) - this.followedAt(b.login));
+        break;
+      case 'RANDOM':
+        for (let i = items.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [items[i], items[j]] = [items[j], items[i]];
+        }
+        break;
+      case 'POINTS_DESC':
+      default:
+        items.sort((a, b) => b.points - a.points);
+        break;
+    }
+  }
+
+  /** Стрик уже получен сегодня — повторно канал не смотрим. */
+  private streakEarnedToday(login: string): boolean {
+    return Boolean(this.deps.points.streaks(this.account.id)[login.toLowerCase()]?.today);
+  }
+
+  /** Считаем «досмотр» вышедшего в эфир канала: 7 минут хватает для бонуса. */
+  private trackStreakWatch(channelId: string): void {
+    const pending = this.streakPending.get(channelId);
+    if (!pending) return;
+
+    const tickMs = Math.max(10, Number(this.config.minerSettings?.watchTickSeconds ?? 20)) * 1000;
+    pending.watchedMs += tickMs;
+
+    if (pending.watchedMs >= 7 * 60_000) this.streakPending.delete(channelId);
+  }
+
+  /** Ошибки просмотра не должны спамить каждые 20 секунд. */
+  private reportWatchError(login: string, reason: string): void {
+    const previous = this.watchErrors.get(login);
+    const now = Date.now();
+    if (previous && previous.reason === reason && now - previous.at < 10 * 60_000) return;
+
+    this.watchErrors.set(login, { at: now, reason });
+    log('warn', `[${this.account.username}] просмотр ${login}: ${reason}`, {
+      category: 'SYSTEM',
+      accountId: this.account.id,
+    });
+  }
+
+  update(account: AccountRecord, config: PanelConfig): void {
+    this.account = account;
+    this.config = config;
+    this.gql.setToken(accountToken(account));
+    this.drops.setAutoClaim(this.claimDropsEnabled());
+  }
+
+  /** Полное обновление трекинга: статусы из GQL (включая оффлайн-каналы). */
+  async applyStreams(streams: Map<string, StreamStatus>): Promise<void> {
+    if (this.stopped) return;
+
+    const channels = [...streams.values()].filter((stream) => stream.channelId);
+    this.tracked = new Map(
+      channels.map((stream) => [
+        stream.channelId,
+        {
+          login: stream.login,
+          channelId: stream.channelId,
+          streamId: stream.streamId,
+          game: stream.game,
+          gameId: stream.gameId,
+        },
+      ]),
+    );
+
+    for (const stream of channels) await this.markOnline(stream.login, stream.channelId, stream.isLive, false);
+
+    await this.syncTopics();
+
+    const liveLogins = channels.filter((stream) => stream.isLive).map((stream) => stream.login);
+
+    // ChatPresence как в TCPM: ONLINE/ALWAYS — заходим в чат, NEVER/OFFLINE — нет.
+    const chatLogins = liveLogins.filter((login) => this.chatAllowed(login));
+    this.chat.syncChannels(this.prioritize(chatLogins, channels));
+
+    await this.refreshDrops();
+  }
+
+  async refreshDrops(): Promise<void> {
+    if (this.stopped || !this.claimDropsEnabled()) return;
+
+    const intervalMs = Math.max(60, Number(this.config.minerSettings?.dropsRefreshSeconds ?? 300)) * 1000;
+    if (Date.now() - this.lastDropsAt < intervalMs) return;
+    this.lastDropsAt = Date.now();
+
+    const live = [...this.tracked.entries()]
+      .filter(([channelId]) => this.online.get(channelId))
+      .map(([, channel]) => channel)
+      .filter((channel) => this.settingsFor(channel.login).claimDrops);
+
+    if (live.length === 0) return;
+
+    try {
+      await this.drops.refresh(this.gql, live);
+    } catch (err) {
+      log('warn', `[${this.account.username}] drops: ${(err as Error).message}`, { accountId: this.account.id });
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.stopWatchLoop();
+    this.pubsub.close();
+    this.chat.close();
+    emitEvent({ type: 'state', accountId: this.account.id, state: 'stopped' });
+  }
+
+  // ------------------------------------------------------------- внутреннее
+
+  private async syncTopics(): Promise<void> {
+    const topics = new Set<string>();
+    if (this.userId) topics.add(pointsTopic(this.userId));
+
+    for (const [channelId, channel] of this.tracked) {
+      // video-playback подписываем для всех отслеживаемых каналов: именно оттуда
+      // приходит мгновенный stream-up/stream-down (как в TCPM).
+      topics.add(playbackTopic(channel.channelId));
+      // Предикшны и рейды — только для тех, кто в эфире, иначе топиков слишком много.
+      if (this.online.get(channelId)) {
+        topics.add(predictionTopic(channel.channelId));
+        topics.add(raidTopic(channel.channelId));
+      }
+    }
+
+    await this.pubsub.setTopics([...topics]);
+  }
+
+  private async markOnline(login: string, channelId: string, isLive: boolean, resync = true): Promise<void> {
+    const previous = this.online.get(channelId);
+    if (previous === isLive) return;
+    this.online.set(channelId, isLive);
+
+    const now = Date.now();
+    const lastLogged = this.onlineLoggedAt.get(channelId) ?? 0;
+
+    if (isLive) {
+      // Канал только что вышел в эфир → ставим в очередь на стрик,
+      // но только если за сегодня он ещё не получен.
+      if (previous !== true && !this.streakEarnedToday(login)) {
+        this.streakPending.set(channelId, { since: now, watchedMs: 0 });
+      }
+
+      const points = await this.pointsFor(login);
+
+      // Стрим может мигать (рестарт/реклама) — не пишем «online» чаще раза в 15 минут.
+      if (now - lastLogged > 15 * 60_000) {
+        this.onlineLoggedAt.set(channelId, now);
+        log('success', `🥳 ${streamerWithPoints(login, points)} is Online!`, {
+          category: 'SYSTEM',
+          accountId: this.account.id,
+          streamer: login,
+        });
+      }
+
+      emitEvent({ type: 'status', accountId: this.account.id, channelLogin: login, isOnline: true, points });
+      // Новый онлайн → появляются топики предикшнов/playback.
+      if (resync) await this.syncTopics();
+      return;
+    }
+
+    // Не логируем оффлайн при первом заполнении, иначе простыня при старте.
+    if (previous === true) {
+      const points = await this.pointsFor(login);
+
+      // Короткий обрыв (рестарт стрима) не считаем оффлайном в логе.
+      if (now - lastLogged > 2 * 60_000) {
+        log('info', `😴 ${streamerWithPoints(login, points)} is Offline!`, {
+          category: 'SYSTEM',
+          accountId: this.account.id,
+          streamer: login,
+        });
+      }
+
+      emitEvent({ type: 'status', accountId: this.account.id, channelLogin: login, isOnline: false, points });
+      if (resync) await this.syncTopics();
+    }
+  }
+
+  private async pointsFor(login: string): Promise<number | null> {
+    try {
+      const snapshots = await this.deps.monitor.getBalances(this.account.id, this.gql, [login], {
+        maxAgeMs: 120_000,
+      });
+      const balance = snapshots.get(login.toLowerCase())?.balance ?? null;
+      if (balance !== null) this.pointsByLogin.set(login.toLowerCase(), balance);
+      return balance;
+    } catch {
+      return null;
+    }
+  }
+
+  private claimDropsEnabled(): boolean {
+    return this.config.minerSettings?.streamerDefaults?.claimDrops !== false;
+  }
+
+  /** Настройки канала по каскаду из config.json. */
+  private settingsFor(login: string): StreamerSettings {
+    return resolveStreamerSettings(login, this.config, this.account);
+  }
+
+  /** ChatPresence: ONLINE/ALWAYS — заходим в IRC, NEVER/OFFLINE — нет. */
+  private chatAllowed(login: string): boolean {
+    const presence = this.settingsFor(login).chat;
+    return presence === 'ALWAYS' || presence === 'ONLINE';
+  }
+
+  /** Порядок обхода: STREAK → DROPS → ORDER, как priority в TCPM. */
+  private prioritize(logins: string[], channels: StreamStatus[]): string[] {
+    const priority = (this.config.minerSettings?.priority as Priority[] | undefined) ?? ['STREAK', 'DROPS', 'ORDER'];
+
+    const info = logins.map((login) => {
+      const status = channels.find((channel) => channel.login === login);
+      return {
+        login,
+        isLive: Boolean(status?.isLive),
+        points: 0,
+        hasPendingDrops: false,
+        hasStreak: false,
+      };
+    });
+
+    return orderByPriority(info, priority).map((item) => item.login);
+  }
+
+  private wireEvents(): void {
+    this.pubsub.on('claim-available', (claim: ClaimAvailable) => {
+      void this.handleClaim(claim).catch((err) => {
+        log('error', `[${this.account.username}] сундук: ${(err as Error).message}`, { accountId: this.account.id });
+      });
+    });
+
+    this.pubsub.on('points-earned', (earned: PointsEarned) => this.handlePoints(earned));
+
+    this.pubsub.on('prediction', (kind: string, event: PredictionEvent) => {
+      void this.handlePrediction(kind, event).catch((err) => {
+        log('error', `[${this.account.username}] предикшн: ${(err as Error).message}`, {
+          accountId: this.account.id,
+        });
+      });
+    });
+
+    this.pubsub.on('stream-up', ({ channelId }: { channelId: string }) => {
+      const channel = this.tracked.get(channelId);
+      if (!channel) return;
+      void this.markOnline(channel.login, channelId, true).catch(() => undefined);
+    });
+
+    this.pubsub.on('stream-down', ({ channelId }: { channelId: string }) => {
+      const channel = this.tracked.get(channelId);
+      if (!channel) return;
+      void this.markOnline(channel.login, channelId, false).catch(() => undefined);
+    });
+
+    this.pubsub.on(
+      'raid',
+      (raid: { channelId: string; raidId: string; targetLogin: string; targetDisplayName: string }) => {
+        void this.handleRaid(raid).catch((err) => {
+          log('warn', `[${this.account.username}] рейд: ${(err as Error).message}`, { accountId: this.account.id });
+        });
+      },
+    );
+  }
+
+  /**
+   * Рейд: за вход дают баллы. Условие — стример, которого мы смотрим,
+   * уходит в рейд; флаг followRaid берётся из настроек канала.
+   */
+  private async handleRaid(raid: {
+    channelId: string;
+    raidId: string;
+    targetLogin: string;
+    targetDisplayName: string;
+  }): Promise<void> {
+    if (!raid.raidId || this.joinedRaids.has(raid.raidId)) return;
+    this.joinedRaids.add(raid.raidId);
+
+    const source = this.tracked.get(raid.channelId);
+    const sourceLogin = source?.login ?? raid.channelId;
+    if (this.settingsFor(sourceLogin).followRaid === false) return;
+
+    try {
+      await this.gql.joinRaid(raid.raidId);
+      log('success', `⚔️ Вступил в рейд: ${sourceLogin} → ${raid.targetLogin}`, {
+        category: 'SYSTEM',
+        accountId: this.account.id,
+        streamer: raid.targetLogin,
+      });
+    } catch (err) {
+      log('info', `⚔️ Рейд ${sourceLogin} → ${raid.targetLogin} не принят (${(err as Error).message})`, {
+        category: 'SYSTEM',
+        accountId: this.account.id,
+      });
+    }
+  }
+
+  /**
+   * points-earned приходит при любом начислении: WATCH, CLAIM, RAID,
+   * WATCH_STREAK, CHAT_MENTION, COMMUNITY_GOAL и т.д.
+   */
+  private handlePoints(earned: PointsEarned): void {
+    const channel = this.tracked.get(earned.channelId);
+    const login = channel?.login ?? earned.channelId;
+    const reason = earned.reasonCode ?? 'UNKNOWN';
+
+    this.deps.monitor.primeBalance(this.account.id, login, {
+      channelId: earned.channelId,
+      userId: this.userId ?? '',
+      balance: earned.balance,
+      availableClaimId: null,
+    });
+    this.pointsByLogin.set(login.toLowerCase(), earned.balance);
+
+    // Стрик получен — снимаем флаг (как watch_streak_missing=False в TCPM).
+    if (earned.reasonCode === 'WATCH_STREAK') {
+      this.streakPending.delete(earned.channelId);
+    }
+
+    void this.deps.points.add({
+      accountId: this.account.id,
+      login,
+      delta: earned.points,
+      reason,
+      balance: earned.balance,
+    });
+
+    log('info', `🚀 +${earned.points} → ${streamerWithPoints(login, earned.balance)} - Reason: ${reason}.`, {
+      category: 'CLAIM',
+      accountId: this.account.id,
+      channelLogin: login,
+      delta: earned.points,
+      balance: earned.balance,
+      reason,
+    });
+
+    emitEvent({
+      type: 'points',
+      accountId: this.account.id,
+      channelLogin: login,
+      channelId: earned.channelId,
+      balance: earned.balance,
+      delta: earned.points,
+      reason,
+    });
+  }
+
+  private async handleClaim(claim: ClaimAvailable): Promise<void> {
+    if (!claim.claimId || !claim.channelId) return;
+    if (this.config.minerSettings?.autoClaimChests === false) return;
+    if (this.claimedChests.has(claim.claimId)) return;
+    this.claimedChests.add(claim.claimId);
+
+    // Twitch повторяет claim-available после реконнекта — не долбим один канал чаще раза в минуту.
+    const now = Date.now();
+    if (now - (this.lastClaimAt.get(claim.channelId) ?? 0) < 60_000) return;
+    this.lastClaimAt.set(claim.channelId, now);
+
+    const channel = this.tracked.get(claim.channelId);
+    const channelLogin = channel?.login ?? claim.channelId;
+
+    // Человекоподобная пауза перед кликом — защита от детекта, не имитация.
+    const antiDetect = this.config.antiDetect ?? {};
+    if (antiDetect.humanizerEnabled) {
+      const min = Number(antiDetect.minClaimDelaySec ?? 3) * 1000;
+      const max = Number(antiDetect.maxClaimDelaySec ?? 25) * 1000;
+      if (max > min) await sleep(min + Math.random() * (max - min));
+    }
+
+    // Twitch присылает claim-available повторно (реконнект, переподписка),
+    // и второй claim отвечает NOT_FOUND. Сверяемся с реальным availableClaim.
+    const snapshot = await this.gql.fetchChannelPoints(channelLogin).catch(() => null);
+    if (snapshot && snapshot.availableClaimId !== claim.claimId) {
+      return;
+    }
+
+    let ok = false;
+    try {
+      ok = await this.gql.claimCommunityPoints(claim.channelId, claim.claimId);
+    } catch (err) {
+      if (/NOT_FOUND/i.test((err as Error).message)) {
+        // Сундук уже забран (обычно первым сработавшим claim'ом) — это не ошибка и не событие.
+        return;
+      }
+      throw err;
+    }
+
+    // Начисление прилетит отдельным points-earned с Reason: CLAIM.
+    // Здесь логируем только ошибку, чтобы не дублировать строку.
+    if (!ok) {
+      log('warn', `⚠️ Сундук не забран · ${channelLogin}`, {
+        category: 'CLAIM',
+        accountId: this.account.id,
+      });
+    }
+
+    emitEvent({
+      type: 'claim',
+      accountId: this.account.id,
+      channelId: claim.channelId,
+      channelLogin,
+      points: claim.points,
+      balance: null,
+      ok,
+    });
+  }
+
+  private async handlePrediction(kind: string, event: PredictionEvent): Promise<void> {
+    const channel = this.tracked.get(event.channelId);
+    const channelLogin = channel?.login ?? event.channelId;
+
+    emitEvent({
+      type: 'prediction',
+      at: event.createdAt ?? new Date().toISOString(),
+      accountId: this.account.id,
+      channelLogin,
+      kind,
+      event,
+    });
+
+    if (kind === 'event-created') {
+      log('info', `🎲 Предикшн открыт · ${channelLogin}: «${event.title}» (окно ${event.windowSeconds} с)`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      await this.maybeBet(event, channelLogin, null);
+      return;
+    }
+
+    if (kind === 'event-updated' && event.status === 'LOCKED') {
+      log('info', `🔒 Ставки закрыты · ${channelLogin}: «${event.title}»`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      return;
+    }
+
+    if (kind === 'event-resolved') {
+      const resolved = await this.deps.bets.resolve(event.id, event.winningOutcomeId, event.status === 'CANCELED');
+      for (const bet of resolved) {
+        const line =
+          bet.status === 'won'
+            ? `✅ Ставка выиграла: +${(bet.payout ?? 0) - bet.points} · «${bet.outcomeTitle}» · ${channelLogin}`
+            : bet.status === 'lost'
+              ? `❌ Ставка проиграла: -${bet.points} · «${bet.outcomeTitle}» · ${channelLogin}`
+              : `↩️ Ставка возвращена · «${bet.outcomeTitle}» · ${channelLogin}`;
+
+        log(bet.status === 'won' ? 'success' : bet.status === 'lost' ? 'warn' : 'info', line, {
+          category: 'BET',
+          accountId: this.account.id,
+          channelLogin,
+        });
+        emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, bet, resolved: true });
+      }
+    }
+  }
+
+  private async maybeBet(event: PredictionEvent, channelLogin: string, game: string | null): Promise<void> {
+    if (this.handledEvents.has(event.id)) return;
+    this.handledEvents.add(event.id);
+
+    // Настройки каскадом: стример → аккаунт → дефолты панели.
+    const settings = this.settingsFor(channelLogin);
+    if (!settings.makePredictions) return;
+    if (event.status !== 'ACTIVE') return;
+
+    const startedAt = event.createdAt ? Date.parse(event.createdAt) : Date.now();
+    const windowMs = event.windowSeconds > 0 ? event.windowSeconds * 1000 : 60_000;
+    const deadline = (Number.isFinite(startedAt) ? startedAt : Date.now()) + windowMs;
+    const bet = settings.bet;
+
+    // Момент ставки:
+    //   FROM_END         — за delay секунд до конца окна;
+    //   FROM_START       — через delay секунд после открытия;
+    //   PERCENT_REMAINING — когда до конца осталось delayPercent % окна.
+    const plannedBetAt =
+      bet.delayMode === 'FROM_END'
+        ? deadline - Math.max(0, bet.delay) * 1000
+        : bet.delayMode === 'PERCENT_REMAINING'
+          ? deadline - windowMs * Math.min(99, Math.max(1, bet.delayPercent)) / 100
+          : startedAt + Math.max(0, bet.delay) * 1000;
+    // Всегда оставляем ~1 секунду на саму мутацию.
+    const betAt = Math.min(plannedBetAt, deadline - 1200);
+
+    if (betAt - Date.now() < 3000) {
+      log(
+        'info',
+        `[${this.account.username}] поздно для ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ${channelLogin}`,
+        { category: 'BET', accountId: this.account.id },
+      );
+      return;
+    }
+
+    const balance = (await this.pointsFor(channelLogin)) ?? 0;
+
+    const outcomes = event.outcomes.map((outcome) => ({
+      id: outcome.id,
+      title: outcome.title,
+      users: outcome.users,
+      points: outcome.points,
+      topPoints: outcome.topPoints ?? 0,
+    }));
+
+    // Фильтр (OutcomeKeys/Condition), minimum_points и лимиты проверяются всегда,
+    // даже если исход выбирает ИИ.
+    const strategy = computeStrategyBet(outcomes, bet, balance);
+    if (strategy.skip) {
+      log('info', `🤖 Пропуск ставки · ${channelLogin}: ${strategy.reason}`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, skipped: true, reason: strategy.reason });
+      return;
+    }
+
+    const aiSettings = ((this.account.betSettings ?? {}) as Record<string, any>).aiSettings ?? {};
+    const threshold = Number(aiSettings.confidenceThreshold ?? 60);
+
+    let decision: {
+      outcomeId: string;
+      reason: string;
+      confidence: number | null;
+      probability: number | null;
+      model: string;
+    } | null = null;
+
+    // ИИ делает два прохода и стартует за 25 с до ставки.
+    // Если до выбранного момента меньше ~28 с, анализ не успеет — решает стратегия.
+    const aiHasTime = betAt - Date.now() >= 28_000;
+
+    if (this.deps.advisor.enabled && aiSettings.enabled !== false && !aiHasTime) {
+      log('warn', `🤖 Мало времени до ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ИИ пропущен · ${channelLogin}`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+    }
+
+    if (this.deps.advisor.enabled && aiSettings.enabled !== false && aiHasTime) {
+      // --- Проход 1: чат с открытия предикшна до T-25с ---
+      await waitUntil(Math.max(Date.now(), betAt - 25_000));
+      if (Date.now() >= betAt - 2500) {
+        log('info', `[${this.account.username}] окно закрылось до анализа · ${channelLogin}`, {
+          category: 'BET',
+          accountId: this.account.id,
+        });
+        return;
+      }
+
+      const pass1 = await this.adviseOnce(
+        event,
+        channelLogin,
+        game,
+        balance,
+        startedAt,
+        deadline,
+        `${this.account.id}:${event.id}:p1`,
+        15_000,
+        null,
+      );
+
+      // --- Проход 2: свежий чат + результат первого прохода, бюджет 8 с ---
+      await waitUntil(Math.max(Date.now(), betAt - 10_000));
+      const pass2 =
+        Date.now() < betAt - 1500
+          ? await this.adviseOnce(
+              event,
+              channelLogin,
+              game,
+              balance,
+              startedAt,
+              deadline,
+              `${this.account.id}:${event.id}:p2`,
+              8_000,
+              pass1,
+            )
+          : null;
+
+      const finalAdvice = pass2 ?? pass1;
+
+      if (finalAdvice) {
+        if (
+          finalAdvice.decision === 'BET' &&
+          finalAdvice.outcomeId &&
+          finalAdvice.confidence >= threshold
+        ) {
+          decision = {
+            outcomeId: finalAdvice.outcomeId,
+            reason: `ИИ ${finalAdvice.confidence}%: ${finalAdvice.reason}`,
+            confidence: finalAdvice.confidence,
+            probability: finalAdvice.probability,
+            model: finalAdvice.model,
+          };
+        } else {
+          log('info', `🤖 ИИ: SKIP (${finalAdvice.confidence}%) · «${event.title}» — ${finalAdvice.reason}`, {
+            category: 'BET',
+            accountId: this.account.id,
+            channelLogin,
+          });
+          emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, advice: finalAdvice, skipped: true });
+          return;
+        }
+      } else {
+        log('warn', `[${this.account.username}] ИИ не ответил · берём стратегию «${event.title}»`, {
+          category: 'BET',
+          accountId: this.account.id,
+        });
+      }
+    }
+
+    // ИИ выключен или не ответил — исход выбирает стратегия.
+    if (!decision) {
+      decision = {
+        outcomeId: String(strategy.outcomeId),
+        reason: strategy.reason,
+        confidence: null,
+        probability: null,
+        model: 'strategy',
+      };
+    }
+
+    const index = event.outcomes.findIndex((outcome) => outcome.id === decision?.outcomeId);
+    if (index === -1) return;
+
+    const outcome = event.outcomes[index];
+    const odds = oddsFor(event.outcomes, index) ?? strategy.odds;
+    const amount = stakeFor(bet, balance, outcome.topPoints ?? 0);
+
+    if (amount < MIN_TWITCH_BET) {
+      log('info', `[${this.account.username}] сумма ${amount} ниже минимума Twitch · пропуск`, {
+        category: 'BET',
+        accountId: this.account.id,
+      });
+      return;
+    }
+
+    await waitUntil(betAt - 800);
+    if (Date.now() > deadline - 800) {
+      log('info', `[${this.account.username}] окно закрылось до отправки ставки · пропуск`, {
+        category: 'BET',
+        accountId: this.account.id,
+      });
+      return;
+    }
+
+    const predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
+    const record = await this.deps.bets.add({
+      accountId: this.account.id,
+      channelLogin,
+      eventId: event.id,
+      eventTitle: event.title,
+      outcomeId: outcome.id,
+      outcomeTitle: outcome.title,
+      points: amount,
+      odds,
+      probability: decision.probability ?? (odds > 0 ? 1 / odds : 0),
+      confidence: decision.confidence ?? 0,
+      reason: decision.reason,
+      model: decision.model,
+    });
+
+    log('success', `🎯 Ставка ${amount} на «${outcome.title}» (${odds.toFixed(2)}x) · ${channelLogin} · ${decision.reason}`, {
+      category: 'BET',
+      accountId: this.account.id,
+      channelLogin,
+    });
+    emitEvent({
+      type: 'bet',
+      accountId: this.account.id,
+      channelLogin,
+      bet: { ...record, predictionId },
+    });
+  }
+
+  /**
+   * Один проход анализа: чат строго с момента открытия предикшна,
+   * жёсткий бюджет времени, ключ кеша на проход.
+   */
+  private async adviseOnce(
+    event: PredictionEvent,
+    channelLogin: string,
+    game: string | null,
+    balance: number,
+    startedAt: number,
+    deadline: number,
+    cacheKey: string,
+    timeoutMs: number,
+    previous: PredictionAdvice | null,
+  ): Promise<PredictionAdvice | null> {
+    const now = Date.now();
+
+    return this.deps.advisor.advise(
+      {
+        channelLogin,
+        game,
+        title: event.title,
+        balance,
+        outcomes: event.outcomes.map((outcome, index) => ({
+          id: outcome.id,
+          title: outcome.title,
+          points: outcome.points,
+          users: outcome.users,
+          odds: oddsFor(event.outcomes, index),
+        })),
+        chat: this.chat.since(channelLogin, startedAt, 400),
+        secondsLeft: (deadline - now) / 1000,
+        elapsedSeconds: (now - startedAt) / 1000,
+        previous: previous
+          ? {
+              outcomeTitle: event.outcomes.find((outcome) => outcome.id === previous.outcomeId)?.title ?? '—',
+              probability: previous.probability,
+              confidence: previous.confidence,
+            }
+          : null,
+      },
+      cacheKey,
+      { timeoutMs },
+    );
+  }
+}
+
+export class MinerManager {
+  private runtimes = new Map<string, AccountRuntime>();
+  private syncChain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly deps: MinerDeps) {}
+
+  /**
+   * Сериализуем вызовы: sync() дёргается из device-flow, сохранения конфига
+   * и таймера. Без очереди два параллельных вызова стартовали один аккаунт
+   * дважды (дубли PubSub и двойные claim).
+   */
+  sync(): Promise<void> {
+    this.syncChain = this.syncChain.then(
+      () => this.syncOnce(),
+      () => this.syncOnce(),
+    );
+    return this.syncChain;
+  }
+
+  private async syncOnce(): Promise<void> {
+    const config = await this.deps.store.read();
+    const accounts = config.accounts ?? [];
+    const wanted = new Set<string>();
+
+    for (const account of accounts) {
+      if (account.status !== 'running') continue;
+      if (!accountToken(account)) {
+        log('warn', `[${account.username}] нет OAuth-токена — монитор не запущен`, { accountId: account.id });
+        continue;
+      }
+      wanted.add(account.id);
+
+      const existing = this.runtimes.get(account.id);
+      if (existing) {
+        existing.update(account, config);
+        continue;
+      }
+
+      const runtime = new AccountRuntime(account, config, this.deps);
+      this.runtimes.set(account.id, runtime);
+      try {
+        await runtime.start();
+      } catch (err) {
+        this.runtimes.delete(account.id);
+        log('error', `[${account.username}] не удалось запустить монитор: ${(err as Error).message}`, {
+          accountId: account.id,
+        });
+      }
+    }
+
+    for (const [accountId, runtime] of [...this.runtimes]) {
+      if (wanted.has(accountId)) continue;
+      runtime.stop();
+      this.runtimes.delete(accountId);
+    }
+  }
+
+  /** Статусы всех отслеживаемых каналов + онлайн/оффлайн + drops. */
+  async refreshLiveChannels(): Promise<void> {
+    if (this.runtimes.size === 0) return;
+    const config = await this.deps.store.read();
+    const blacklist = new Set((config.blacklist ?? []).map((name) => String(name).toLowerCase()));
+
+    for (const [accountId, runtime] of this.runtimes) {
+      const account = await this.deps.registry.find(accountId);
+      if (!account) continue;
+
+      const logins = ((account.streamers ?? []) as Array<Record<string, any>>)
+        .map((streamer) => String(streamer.name ?? '').toLowerCase())
+        .filter((login) => login && !blacklist.has(login));
+
+      if (logins.length === 0) continue;
+
+      try {
+        const gql = await this.deps.registry.client(accountId);
+        const streams = await this.deps.monitor.getStreams(gql, logins);
+        await runtime.applyStreams(streams);
+      } catch (err) {
+        if (isTokenRejected(err)) {
+          log('error', `[${account.username}] токен отклонён Twitch — монитор остановлен`, { accountId });
+          runtime.stop();
+          this.runtimes.delete(accountId);
+        } else {
+          log('warn', `[${account.username}] статусы не обновлены: ${(err as Error).message}`, { accountId });
+        }
+      }
+    }
+  }
+
+  get activeAccountIds(): string[] {
+    return [...this.runtimes.keys()];
+  }
+
+  /** Диагностика планировщика по аккаунту (для /api/watch/status). */
+  watchStatus(accountId: string) {
+    return this.runtimes.get(accountId)?.watchStatus() ?? null;
+  }
+
+  stopAll(): void {
+    for (const runtime of this.runtimes.values()) runtime.stop();
+    this.runtimes.clear();
+  }
+}
+
+function betDelayMs(bet: BetConfig, deadline: number, windowMs: number): number {
+  const delaySec = Math.max(0, bet.delay);
+  if (bet.delayMode === 'FROM_END') {
+    return Math.max(0, deadline - delaySec * 1000 - Date.now());
+  }
+  if (bet.delayMode === 'PERCENT_REMAINING') {
+    const percent = Math.min(99, Math.max(1, bet.delayPercent));
+    return Math.max(0, deadline - (windowMs * percent) / 100 - Date.now());
+  }
+  return delaySec * 1000;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Ждём до абсолютного момента; если он в прошлом — сразу продолжаем. */
+async function waitUntil(timestamp: number): Promise<void> {
+  const delay = timestamp - Date.now();
+  if (delay > 0) await sleep(delay);
+}

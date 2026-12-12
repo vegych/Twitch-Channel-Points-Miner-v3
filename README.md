@@ -1,0 +1,197 @@
+# Twitch Miner Panel
+
+Self-hosted Twitch Channel Points miner with a Telegram Mini App, AI-powered predictions, automatic drops, raids and watch streaks.
+
+This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs on your own server, the browser panel is closed by default, and the only control surface is a Telegram bot + Mini App.
+
+## Features
+
+- **Watch time and points** — player session emulation (spade + HLS chunks), up to two channels at once.
+- **Watch streaks** — queue, per-day deduplication, priority by progress and channel balance.
+- **Drops** — only `WATCH` campaigns; one pinned channel per campaign; playback session is cached so Twitch actually counts minutes.
+- **Chests, raids, moments** — claimed from real PubSub events, no timers or fake data.
+- **AI predictions** — two chat-analysis passes, Gemini or any OpenAI-compatible API (OpenAI, DeepSeek, Ollama).
+- **Bet controls** — strategy, limits, stealth, and bet timing:
+  - N seconds before the window closes;
+  - N seconds after it opens;
+  - when N% of the window remains.
+- **Plain watch order** — points descending/ascending, follow date, or random.
+- **Telegram bot** — the same log lines as the panel, event filters, `/start`, `/panel`, `/pause`, `/resume`.
+- **Mini App** — authorization by Telegram `initData`; browser login is disabled by default.
+- **No hardcoded channels** — the channel list is synchronized from your Twitch follows.
+
+## Requirements
+
+- Linux x64 (glibc) or Windows x64.
+- A Telegram bot token and your Telegram chat id.
+- Optional: a Cloudflare account and a domain for a permanent Mini App URL.
+- Node.js is **not** required for release builds — the Linux binary and Windows `.exe` are self-contained.
+
+## Linux quick start
+
+```bash
+tar -xzf twitch-miner-linux-x64.tar.gz -C twitch-miner
+cd twitch-miner
+sudo ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
+```
+
+What the installer does:
+
+1. copies the binary, `dist/`, docs and scripts to `/opt/twitch-miner`;
+2. creates `.env` from `.env.example` (existing `.env` is never overwritten);
+3. installs `cloudflared` if missing;
+4. registers and enables `twitch-miner.service` in systemd;
+5. for `--tunnel quick` also registers `twitch-miner-tunnel.service`;
+6. starts everything and prints the status.
+
+Useful options:
+
+```bash
+sudo ./install.sh \
+  --dir /opt/twitch-miner \
+  --user twitch \
+  --port 3000 \
+  --bot-token "..." \
+  --chat-id 123456789 \
+  --allowed-ids "123456789,987654321" \
+  --gemini-key "AIza..." \
+  --tunnel quick
+```
+
+After ~10 seconds the quick tunnel URL appears in `.env`:
+
+```bash
+grep MINIAPP_URL /opt/twitch-miner/.env
+```
+
+Open your bot in Telegram and press **Start**. The Mini App button uses `MINIAPP_URL`.
+
+### Service management
+
+```bash
+systemctl status twitch-miner
+journalctl -u twitch-miner -f
+systemctl restart twitch-miner
+systemctl stop twitch-miner
+```
+
+`Restart=always`, `RestartSec=5` and `StartLimitIntervalSec=0` are set, so the miner survives crashes, SSH disconnects and reboots.
+
+## Cloudflare: quick tunnel or your own domain
+
+### Quick tunnel (default)
+
+Free `*.trycloudflare.com` URL, no account required. The address changes when the tunnel restarts, and `tunnel.sh` automatically updates `MINIAPP_URL` and restarts the panel.
+
+```bash
+sudo ./install.sh --tunnel quick ...
+```
+
+### Named tunnel with your domain
+
+Create a tunnel in the Cloudflare dashboard (or let the script create it), point a hostname to `http://localhost:3000`, then install with a tunnel token:
+
+```bash
+sudo ./install.sh --tunnel named \
+  --domain miner.example.com \
+  --tunnel-token "eyJhIjoi..."
+```
+
+Or create the tunnel, DNS record and configuration through the API:
+
+```bash
+sudo ./install.sh --tunnel named \
+  --domain miner.example.com \
+  --cf-api-token "CF_API_TOKEN" \
+  --cf-account-id "ACCOUNT_ID"
+```
+
+The API token needs `Account → Cloudflare Tunnel → Edit`, `Zone → DNS → Edit`, `Zone → Zone → Read`.
+
+`MINIAPP_URL` will be set to `https://miner.example.com`.
+
+### No tunnel
+
+```bash
+sudo ./install.sh --tunnel none ...
+```
+
+Use nginx/Caddy or your own reverse proxy with HTTPS; set `MINIAPP_URL` manually.
+
+## Windows quick start
+
+1. Unpack `twitch-miner-windows-x64.zip`.
+2. Copy `.env.example` to `.env` and fill in at least:
+   ```ini
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_CHAT_ID=123456789
+   MINIAPP_URL=https://your-public-url
+   ```
+3. Run `twitch-miner.exe`.
+
+Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. The panel listens on `http://127.0.0.1:3000` only by default.
+
+For a public HTTPS Mini App on Windows, use Cloudflare Tunnel:
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:3000
+```
+
+Put the resulting URL into `MINIAPP_URL` and restart the exe.
+
+> The executable is not code-signed. Windows SmartScreen/Defender may ask for confirmation — choose “More info → Run anyway” if you trust the build.
+
+## Telegram setup
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
+2. Get your numeric id via [@getmyid_bot](https://t.me/getmyid_bot) (or any similar bot).
+3. Put both into `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+4. Restart the service. The bot sets the Mini App menu button from `MINIAPP_URL`.
+5. Open the bot, press **Start**, then **Open panel**.
+
+`TELEGRAM_ALLOWED_IDS` limits who can control the bot (comma-separated). Keep it set if the bot is public.
+
+## Twitch authorization
+
+The panel uses Twitch device flow:
+
+1. Open the bot → **Panel** (or the local panel if browser access is enabled).
+2. Add an account and follow the device-code link.
+3. Channels are synchronized from your follows; no channel names are hardcoded.
+
+## Security
+
+- `config.json` contains OAuth tokens; `.env` contains bot and AI keys. Both are created with owner-only permissions and are excluded from git.
+- Keep `PANEL_BROWSER_DISABLED=true` and `HOST=127.0.0.1` unless you deliberately expose the panel.
+- Do not run the Python TCPM and this miner on the same account at the same time.
+- Back up `config.json` before upgrades.
+
+## Building from source
+
+```bash
+npm install
+npm run build          # dist/ + server.mjs + server.cjs
+npm run build:linux    # release/twitch-miner-linux-x64.tar.gz
+npm run build:windows  # release/twitch-miner-windows-x64.zip
+```
+
+Requirements for building: Node.js 20.19+ (or 22.12+), npm, `tar`.
+
+The Linux and Windows binaries are produced with `@yao-pkg/pkg`; no Node.js runtime is needed on the target machine.
+
+## Project layout
+
+```
+server.ts              HTTP/WS server, REST API, Mini App auth
+server/miner.ts        watch scheduler, streaks, predictions, raids
+server/watch.ts        player session, spade, HLS chunks
+server/drops.ts        campaigns, progress, claims
+server/twitch/         GQL, Helix, PubSub, device flow
+server/telegram/       bot, events, commands
+src/                   React panel (Mini App)
+scripts/               release builds, installer, Cloudflare helpers
+```
+
+## Disclaimer
+
+Automating Twitch viewing may violate the Twitch Terms of Service. Use at your own risk, preferably on an account you can afford to lose. The authors provide no warranty.

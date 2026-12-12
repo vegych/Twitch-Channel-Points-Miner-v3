@@ -1,0 +1,1043 @@
+/**
+ * Twitch Channel Points Miner — сервер панели.
+ *
+ * Что изменено по сравнению с прежней версией:
+ *  - единый Client-ID (TV-клиент) и правильные заголовки для GQL/Helix;
+ *  - device flow с refresh-токеном и автообновлением;
+ *  - пакетные запросы + кеш (Twitch не отдаёт 200 каналов за один раз);
+ *  - PubSub: сундуки и предикшны приходят событиями, а не таймерами;
+ *  - ИИ-ставки через реальный баланс канала, с лимитами и записью истории;
+ *  - удалён фейковый /api/twitch/verify-2fa (он выдавал случайный «токен»).
+ */
+
+import express, { Request, Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import http from 'http';
+import https from 'https';
+import selfsigned from 'selfsigned';
+import dotenv from 'dotenv';
+import { WebSocketServer, WebSocket } from 'ws';
+
+import { ConfigStore, accountToken, normalizeToken } from './server/store';
+import type { AccountRecord, PanelConfig } from './server/store';
+import { AccountRegistry, monitor, stableDeviceId } from './server/monitor';
+import { startDeviceFlow, pollDeviceFlow } from './server/twitch/device-flow';
+import type { DeviceFlowSession } from './server/twitch/device-flow';
+import { getAllFollowed, getCurrentUser } from './server/twitch/helix';
+import { TwitchGql } from './server/twitch/gql';
+import type { PredictionEvent } from './server/twitch/pubsub';
+import { BetStore } from './server/bets';
+import { PointsStats } from './server/points-stats';
+import { AiAdvisor } from './server/ai/advisor';
+import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
+import { MinerManager } from './server/miner';
+import { resolveStreamerSettings } from './server/streamer-settings';
+import { bus, history, initHistory, log } from './server/bus';
+import { checkPassword, clearCookie, hasSession, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
+import { validateInitData, diagnoseInitData } from './server/telegram/auth';
+import { TelegramBot } from './server/telegram/bot';
+import { createTelegramHandlers } from './server/telegram/handlers';
+import { classifyTelegramEvent } from './server/telegram/events';
+
+// Портативная сборка (pkg/SEA) запускается как .exe: данные и .env лежат
+// рядом с исполняемым файлом, а не в текущем каталоге проводника.
+const PACKAGED =
+  Boolean((process as any).pkg) ||
+  !process.argv[1] ||
+  !/\.(mjs|cjs|js|ts)$/i.test(process.argv[1]);
+const ROOT = path.resolve(
+  process.env.MINER_DATA_DIR ||
+    (PACKAGED ? path.dirname(process.execPath) : process.cwd()),
+);
+dotenv.config({ path: path.join(ROOT, '.env') });
+if (PACKAGED && !process.env.NODE_ENV) process.env.NODE_ENV = 'production';
+
+const app = express();
+const PORT = Number(process.env.PORT ?? 3000);
+/** По умолчанию localhost: наружу панель отдаёт только туннель/nginx. */
+const HOST = process.env.HOST ?? '127.0.0.1';
+
+app.use(express.json({ limit: '4mb' }));
+
+// ---------------------------------------------------------------- инфраструктура
+
+const store = new ConfigStore(path.join(ROOT, 'config.json'));
+const registry = new AccountRegistry(store);
+const bets = new BetStore(path.join(ROOT, 'bets.json'));
+const pointsStats = new PointsStats(path.join(ROOT, 'points.json'));
+
+// Ключ ИИ: приоритет у .env, но панель тоже умеет его хранить (aiSettings).
+const startupConfig = store.readSync();
+const panelAi = readPanelAiSettings(startupConfig);
+
+// История логов восстанавливается до старта HTTP, чтобы панель сразу её увидела.
+initHistory(path.join(ROOT, 'logs.json'));
+
+const advisor = new AiAdvisor({
+  geminiApiKey: process.env.GEMINI_API_KEY || panelAi.apiKey,
+  geminiModel: process.env.GEMINI_MODEL || panelAi.model,
+  baseUrl: process.env.AI_BASE_URL || panelAi.baseUrl,
+  apiKey: process.env.AI_API_KEY || panelAi.apiKey,
+  model: process.env.AI_MODEL || panelAi.model,
+  minConfidence: Number(process.env.AI_MIN_CONFIDENCE ?? panelAi.minConfidence ?? 0),
+});
+
+function readPanelAiSettings(config: any) {
+  const globalAi = (config?.ai ?? {}) as Record<string, any>;
+  const accountAi =
+    (config?.accounts ?? [])
+      .map((account: any) => account?.betSettings?.aiSettings)
+      .find((value: any) => value && (value.apiKey || value.modelName)) ?? {};
+
+  const endpoint = String(globalAi.baseUrl ?? accountAi.endpointUrl ?? '');
+  // endpointUrl по умолчанию в панели — Gemini. Для OpenAI-совместимых API
+  // (OpenAI/OpenRouter/Ollama) этот адрес в baseUrl попадать не должен.
+  const baseUrl = endpoint && !/googleapis\.com/i.test(endpoint) ? endpoint : undefined;
+
+  return {
+    apiKey: String(globalAi.apiKey ?? accountAi.apiKey ?? '').trim() || undefined,
+    model: String(globalAi.model ?? accountAi.modelName ?? '').trim() || undefined,
+    baseUrl,
+    minConfidence: Number(accountAi.confidenceThreshold ?? 0),
+  };
+}
+
+const miner = new MinerManager({ store, registry, monitor, advisor, bets, points: pointsStats });
+
+/** Активные предикшны, собранные из PubSub (для панели и ручных ставок). */
+const activePredictions = new Map<string, PredictionEvent>();
+bus.on('event', (event: any) => {
+  if (event?.type !== 'prediction' || !event.event) return;
+  if (event.kind === 'event-resolved' || event.kind === 'event-canceled') {
+    activePredictions.delete(event.event.id);
+  } else {
+    activePredictions.set(event.event.id, event.event);
+  }
+});
+
+// ------------------------------------------------------------------ Telegram
+
+const telegramToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
+const telegramAllowedIds = (process.env.TELEGRAM_ALLOWED_IDS ?? '')
+  .split(',')
+  .map((value) => Number(value.trim()))
+  .filter((value) => Number.isFinite(value) && value > 0);
+
+const telegramBot = new TelegramBot({
+  token: telegramToken,
+  chatId: process.env.TELEGRAM_CHAT_ID,
+  allowedIds: telegramAllowedIds,
+  miniAppUrl: process.env.MINIAPP_URL,
+  handlers: createTelegramHandlers({ store, miner }),
+  // Панель хранит выбранные события в minerSettings.notifications.telegram.events.
+  isEventEnabled: async (event: any) => {
+    const config = await store.read();
+    const events = config.minerSettings?.notifications?.telegram?.events;
+    if (!Array.isArray(events) || events.length === 0) return true;
+
+    const type = classifyTelegramEvent(event);
+    if (!type) return true; // служебное/ошибки не отсекаем
+
+    return events.includes(type);
+  },
+});
+
+if (telegramBot.enabled) {
+  telegramBot.start();
+  bus.on('event', (event: any) => telegramBot.notify(event));
+  log('info', `Telegram-бот запущен${process.env.TELEGRAM_CHAT_ID ? '' : ' (без chat_id: только команды)'}`);
+}
+
+// ---------------------------------------------------------------- авторизация
+
+const telegramAuthEnabled = Boolean(telegramToken);
+let lastTelegramAuthLogAt = 0;
+
+function telegramUserFrom(req: Request) {
+  if (!telegramAuthEnabled) return null;
+  return validateInitData(req.header('x-telegram-init-data') ?? undefined, telegramToken, {
+    allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
+  });
+}
+
+const browserDisabled = isBrowserDisabled();
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  if (browserDisabled) {
+    res.status(403).json({ success: false, error: 'Вход через браузер отключён: только Telegram Mini App' });
+    return;
+  }
+  if (!isPasswordEnabled()) {
+    res.json({ success: false, error: 'Пароль не задан: панель открывается через Telegram' });
+    return;
+  }
+  if (!checkPassword(String(req.body?.password ?? ''))) {
+    res.status(401).json({ success: false, error: 'Неверный пароль' });
+    return;
+  }
+  res.setHeader('Set-Cookie', sessionCookie());
+  res.json({ success: true });
+});
+
+app.get('/api/auth/status', (req: Request, res: Response) => {
+  const initData = req.header('x-telegram-init-data') ?? undefined;
+  const telegramUser = telegramUserFrom(req);
+  const session = sessionInfo(req.headers.cookie);
+
+  if (telegramUser && session?.telegramId !== telegramUser.id) {
+    // Cookie нужен и для /ws — WebSocket не умеет передавать заголовки.
+    res.setHeader('Set-Cookie', sessionCookie(telegramUser.id));
+  }
+
+  // При выключенном браузере доверяем только сессиям из Telegram.
+  const sessionValid = Boolean(session) && (!browserDisabled || session?.telegramId !== null);
+
+  // Диагностика: если initData пришёл, но не принят — покажем причину в UI.
+  const diagnosis = initData && !telegramUser
+    ? diagnoseInitData(initData, telegramToken, {
+        allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
+      })
+    : null;
+
+  if (diagnosis && !diagnosis.ok && Date.now() - lastTelegramAuthLogAt > 60_000) {
+    lastTelegramAuthLogAt = Date.now();
+    log('warn', `Telegram initData отклонён: ${diagnosis.reason}`);
+  }
+
+  res.json({
+    success: true,
+    browserDisabled,
+    passwordRequired: isPasswordEnabled(),
+    telegramEnabled: telegramAuthEnabled,
+    initDataReceived: Boolean(initData),
+    telegramError: diagnosis?.reason ?? null,
+    authenticated:
+      Boolean(telegramUser) || sessionValid || (!browserDisabled && !isPasswordEnabled() && !telegramAuthEnabled),
+    user: telegramUser ? { id: telegramUser.id, username: telegramUser.username } : null,
+  });
+});
+
+app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  res.setHeader('Set-Cookie', clearCookie());
+  res.json({ success: true });
+});
+
+app.use((req: Request, res: Response, next) => {
+  if (req.path.startsWith('/api/auth/')) return next();
+  if (req.path === '/api/health') return next();
+  if (!req.path.startsWith('/api/')) return next();
+
+  if (telegramUserFrom(req)) return next();
+
+  const session = sessionInfo(req.headers.cookie);
+  if (session && (!browserDisabled || session.telegramId !== null)) return next();
+
+  if (!browserDisabled && !isPasswordEnabled() && !telegramAuthEnabled) return next();
+
+  res.status(401).json({ success: false, error: 'Требуется авторизация' });
+});
+
+const sessions = new Map<string, DeviceFlowSession & { createdAt: number }>();
+setInterval(() => {
+  for (const [key, session] of sessions) {
+    if (Date.now() > session.expiresAt) sessions.delete(key);
+  }
+}, 60_000).unref();
+
+function fail(res: Response, status: number, error: string): void {
+  res.status(status).json({ success: false, error });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// ---------------------------------------------------------------- config
+
+app.get('/api/config', async (_req: Request, res: Response) => {
+  const config = await store.read();
+  res.json({
+    success: true,
+    config,
+    isConfigured: (config.accounts ?? []).some((account) => Boolean(accountToken(account))),
+    ai: { enabled: advisor.enabled, model: advisor.enabled ? advisor.modelName : null },
+  });
+});
+
+app.post('/api/config', async (req: Request, res: Response) => {
+  try {
+    const patch = req.body ?? {};
+    const current = await store.read();
+
+    // Защита от случайной перезаписи: пустой массив аккаунтов
+    // не должен стирать уже авторизованные аккаунты.
+    if (
+      Array.isArray(patch.accounts) &&
+      patch.accounts.length === 0 &&
+      (current.accounts ?? []).length > 0
+    ) {
+      fail(res, 409, 'Отклонено: пустой список аккаунтов стёр бы существующие. Удаляйте аккаунты по одному.');
+      return;
+    }
+
+    const updated = await store.patch(patch);
+    res.json({ success: true, message: '✅ Настройки сохранены в config.json', config: updated });
+    void miner.sync().then(() => miner.refreshLiveChannels());
+  } catch (err) {
+    fail(res, 500, `Не удалось записать config.json: ${errorMessage(err)}`);
+  }
+});
+
+// ---------------------------------------------------------------- device flow
+
+app.post('/api/twitch/device-flow/start', async (_req: Request, res: Response) => {
+  try {
+    const session = await startDeviceFlow();
+    const sessionId = `dfs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    sessions.set(sessionId, { ...session, createdAt: Date.now() });
+
+    log('info', `Запрошен код активации Twitch: ${session.userCode}`);
+    res.json({
+      success: true,
+      sessionId,
+      // deviceCode оставлен для совместимости с текущим фронтом
+      deviceCode: session.deviceCode,
+      userCode: session.userCode,
+      verificationUri: session.verificationUri,
+      expiresIn: Math.round((session.expiresAt - Date.now()) / 1000),
+      interval: Math.round(session.intervalMs / 1000),
+      scopes: session.scopes,
+    });
+  } catch (err) {
+    fail(res, 500, `Ошибка device flow: ${errorMessage(err)}`);
+  }
+});
+
+app.post('/api/twitch/device-flow/poll', async (req: Request, res: Response) => {
+  const { sessionId, deviceCode } = req.body ?? {};
+  const session = sessionId
+    ? sessions.get(String(sessionId))
+    : [...sessions.values()].find((item) => item.deviceCode === deviceCode);
+
+  if (!session) {
+    fail(res, 404, 'Сессия авторизации не найдена или истекла — начните заново');
+    return;
+  }
+
+  try {
+    const outcome = await pollDeviceFlow(session);
+
+    if (outcome.kind === 'pending') {
+      res.json({ success: false, status: 'pending', message: 'Ожидание подтверждения на twitch.tv/activate…' });
+      return;
+    }
+    if (outcome.kind === 'slow-down') {
+      session.intervalMs = outcome.intervalMs;
+      res.json({ success: false, status: 'slow_down', message: 'Twitch просит опрашивать реже' });
+      return;
+    }
+    if (outcome.kind === 'expired') {
+      res.json({ success: false, status: 'expired', error: 'Код активации истёк — получите новый' });
+      return;
+    }
+    if (outcome.kind === 'denied') {
+      res.json({ success: false, status: 'denied', error: 'Вы отклонили авторизацию' });
+      return;
+    }
+
+    const token = outcome.token;
+    const profile = await getCurrentUser(token.accessToken);
+    if (!profile) {
+      fail(res, 502, 'Токен получен, но Twitch не вернул профиль');
+      return;
+    }
+
+    const followed = await getAllFollowed(token.accessToken, profile.id).catch((err) => {
+      log('warn', `Подписки не получены: ${errorMessage(err)}`);
+      return [];
+    });
+
+    const gql = new TwitchGql(stableDeviceId(profile.id), token.accessToken);
+    const logins = followed.map((item) => item.broadcasterLogin);
+    const streams = logins.length ? await gql.fetchStreams(logins).catch(() => new Map()) : new Map();
+
+    const liveLogins = [...streams.values()].filter((stream) => stream.isLive).map((stream) => stream.login);
+    const balances = liveLogins.length
+      ? await gql.fetchChannelPointsBatch(liveLogins.slice(0, 40)).catch(() => new Map())
+      : new Map();
+
+    const channels = followed.map((item) => {
+      const stream = streams.get(item.broadcasterLogin);
+      const snapshot = balances.get(item.broadcasterLogin);
+      return {
+        name: item.broadcasterLogin,
+        displayName: item.broadcasterName,
+        userId: item.broadcasterId,
+        followedAt: item.followedAt,
+        game: stream?.isLive ? (stream.game ?? 'Без категории') : 'Оффлайн',
+        isOnline: Boolean(stream?.isLive),
+        avatarUrl: stream?.profileImageUrl ?? '',
+        points: snapshot?.balance ?? null,
+        streakDays: null,
+      };
+    });
+
+    // Сохраняем аккаунт, чтобы при рестарте сервера не терять токен.
+    const config = await store.read();
+    const accounts = [...(config.accounts ?? [])];
+    const existingIndex = accounts.findIndex(
+      (account) => account.username.toLowerCase() === profile.login.toLowerCase(),
+    );
+
+    const merged: AccountRecord = {
+      ...(existingIndex >= 0 ? accounts[existingIndex] : {}),
+      id: existingIndex >= 0 ? accounts[existingIndex].id : `acc_${profile.id}`,
+      username: profile.login,
+      status: existingIndex >= 0 ? accounts[existingIndex].status : 'running',
+      oauthToken: `oauth:${token.accessToken}`,
+      refreshToken: token.refreshToken,
+      tokenExpiresAt: token.expiresAt,
+      userId: profile.id,
+      displayName: profile.displayName,
+      avatarUrl: profile.profileImageUrl,
+      streamers: existingIndex >= 0 ? accounts[existingIndex].streamers : [],
+    };
+
+    if (existingIndex >= 0) accounts[existingIndex] = merged;
+    else accounts.push(merged);
+    await store.patch({ accounts });
+
+    sessions.delete(String(sessionId ?? ''));
+
+    log('success', `Аккаунт «${profile.login}» авторизован, подписок: ${followed.length}`, {
+      accountId: merged.id,
+    });
+    void miner.sync().then(() => miner.refreshLiveChannels());
+
+    res.json({
+      success: true,
+      status: 'authorized',
+      accountId: merged.id,
+      accessToken: token.accessToken,
+      oauthToken: `oauth:${token.accessToken}`,
+      refreshToken: token.refreshToken,
+      username: profile.login,
+      userId: profile.id,
+      profileImageUrl: profile.profileImageUrl,
+      channels,
+      message: `🎉 Аккаунт «${profile.login}» авторизован. Подписок: ${followed.length}, в эфире: ${liveLogins.length}.`,
+    });
+  } catch (err) {
+    fail(res, 500, `Ошибка опроса токена: ${errorMessage(err)}`);
+  }
+});
+
+/**
+ * Старый эндпоинт 2FA выдавал случайный oauth-токен и рапортовал об успехе.
+ * Оставлен как явный 410, чтобы старый фронт не молчал.
+ */
+app.post('/api/twitch/verify-2fa', (_req: Request, res: Response) => {
+  res.status(410).json({
+    success: false,
+    error:
+      'Ввод 2FA не нужен и не поддерживается: авторизация идёт через twitch.tv/activate (device flow). ' +
+      'Этот эндпоинт удалён, потому что выдавал поддельный токен.',
+  });
+});
+
+// ---------------------------------------------------------------- каналы
+
+app.post('/api/twitch/sync-followed-channels', async (req: Request, res: Response) => {
+  try {
+    const { authToken, blacklist = [], customFollows = [], accountId } = req.body ?? {};
+    const blocked = new Set((Array.isArray(blacklist) ? blacklist : []).map((name: string) => String(name).toLowerCase()));
+
+    let token = normalizeToken(authToken);
+    if (!token && accountId) {
+      const account = await registry.find(String(accountId));
+      token = accountToken(account ?? undefined);
+    }
+
+    if (!token) {
+      // Без токена подписки не получить — это не ошибка, а честный ответ.
+      const requested = (Array.isArray(customFollows) ? customFollows : [])
+        .map((name: string) => String(name).trim().toLowerCase())
+        .filter(Boolean);
+      const manual = requested.filter((name: string) => !blocked.has(name));
+      const excluded = requested.filter((name: string) => blocked.has(name));
+
+      res.json({
+        success: true,
+        source: 'custom_follows',
+        totalFound: requested.length,
+        blacklistedExcluded: excluded.length,
+        excludedChannels: excluded,
+        channels: manual.map((name: string) => ({ name, game: 'Оффлайн', isOnline: false, points: null })),
+        message: 'Нет OAuth-токена: использован ручной список каналов',
+      });
+      return;
+    }
+
+    const profile = await getCurrentUser(token);
+    if (!profile) {
+      fail(res, 401, 'Twitch не принял токен — авторизуйтесь заново');
+      return;
+    }
+
+    const followed = await getAllFollowed(token, profile.id);
+    const gql = await registry.clientFor(profile.id, token);
+    const streams = await gql.fetchStreams(followed.map((item) => item.broadcasterLogin));
+
+    const channels = followed
+      .filter((item) => !blocked.has(item.broadcasterLogin))
+      .map((item) => {
+        const stream = streams.get(item.broadcasterLogin);
+        return {
+          name: item.broadcasterLogin,
+          displayName: item.broadcasterName,
+          userId: item.broadcasterId,
+          followedAt: item.followedAt,
+          game: stream?.isLive ? (stream.game ?? 'Без категории') : 'Оффлайн',
+          isOnline: Boolean(stream?.isLive),
+          avatarUrl: stream?.profileImageUrl ?? '',
+          points: null,
+        };
+      });
+
+    const excludedChannels = followed
+      .filter((item) => blocked.has(item.broadcasterLogin))
+      .map((item) => item.broadcasterLogin);
+
+    res.json({
+      success: true,
+      source: 'twitch_helix',
+      totalFound: followed.length,
+      blacklistedExcluded: excludedChannels.length,
+      excludedChannels,
+      channels,
+      message: `Синхронизировано ${channels.length} каналов (из ${followed.length})`,
+    });
+  } catch (err) {
+    fail(res, 500, `Ошибка синхронизации: ${errorMessage(err)}`);
+  }
+});
+
+app.post('/api/twitch/check-live-status', async (req: Request, res: Response) => {
+  try {
+    const { channels = [], authToken = '', accountId } = req.body ?? {};
+    const logins = (Array.isArray(channels) ? channels : [])
+      .map((name: string) => String(name).trim().toLowerCase())
+      .filter(Boolean);
+
+    if (logins.length === 0) {
+      res.json({ success: true, statuses: {}, onlineCount: 0, totalChecked: 0, message: 'Список каналов пуст' });
+      return;
+    }
+
+    let gql: TwitchGql;
+    let resolvedAccountId = 'public';
+    if (accountId) {
+      gql = await registry.client(String(accountId));
+      resolvedAccountId = String(accountId);
+    } else {
+      gql = await registry.clientFor('public', normalizeToken(authToken));
+    }
+
+    const streams = await monitor.getStreams(gql, logins);
+    const balances = normalizeToken(authToken) || accountId
+      ? await monitor.getBalances(resolvedAccountId, gql, logins)
+      : new Map();
+
+    const statuses: Record<string, any> = {};
+    for (const login of logins) {
+      const stream = streams.get(login);
+      const snapshot = balances.get(login);
+      statuses[login] = {
+        isOnline: Boolean(stream?.isLive),
+        game: stream?.isLive ? (stream.game ?? 'Без категории') : 'Оффлайн',
+        avatarUrl: stream?.profileImageUrl ?? '',
+        viewers: stream?.viewers ?? 0,
+        startedAt: stream?.startedAt ?? null,
+        points: snapshot?.balance ?? null,
+        channelId: stream?.channelId ?? null,
+      };
+    }
+
+    const onlineCount = Object.values(statuses).filter((status: any) => status.isOnline).length;
+    res.json({
+      success: true,
+      statuses,
+      onlineCount,
+      totalChecked: logins.length,
+      message: `Проверено ${logins.length}: ${onlineCount} в эфире, ${logins.length - onlineCount} оффлайн`,
+    });
+  } catch (err) {
+    fail(res, 500, `Ошибка проверки статусов: ${errorMessage(err)}`);
+  }
+});
+
+app.post('/api/twitch/claim', async (req: Request, res: Response) => {
+  try {
+    const { accountId, channelLogin } = req.body ?? {};
+    const login = String(channelLogin ?? '').toLowerCase();
+    if (!accountId || !login) {
+      fail(res, 400, 'Нужны accountId и channelLogin');
+      return;
+    }
+
+    const gql = await registry.client(String(accountId));
+    const snapshot = await gql.fetchChannelPoints(login);
+    if (!snapshot) {
+      fail(res, 404, `Twitch не вернул баланс для «${login}»`);
+      return;
+    }
+    if (!snapshot.availableClaimId) {
+      res.json({ success: true, claimed: false, message: 'Сундук пока недоступен', balance: snapshot.balance });
+      return;
+    }
+
+    const claimed = await gql.claimCommunityPoints(snapshot.channelId, snapshot.availableClaimId);
+    log('success', `Сундук забран вручную · ${login}`, { accountId });
+    res.json({ success: true, claimed, balance: snapshot.balance });
+  } catch (err) {
+    fail(res, 500, `Не удалось забрать сундук: ${errorMessage(err)}`);
+  }
+});
+
+app.get('/api/twitch/drops', async (req: Request, res: Response) => {
+  try {
+    const accountId = req.query.accountId ? String(req.query.accountId) : '';
+    const channelLogin = req.query.channelLogin ? String(req.query.channelLogin).toLowerCase() : '';
+    if (!accountId || !channelLogin) {
+      fail(res, 400, 'Нужны accountId и channelLogin');
+      return;
+    }
+
+    const gql = await registry.client(accountId);
+    const snapshot = await gql.fetchChannelPoints(channelLogin);
+    if (!snapshot) {
+      res.json({ success: true, campaigns: null, message: 'Twitch не вернул данные канала' });
+      return;
+    }
+
+    const campaigns = await gql.fetchDrops(snapshot.channelId);
+    res.json({ success: true, campaigns });
+  } catch (err) {
+    fail(res, 500, `Не удалось получить drops: ${errorMessage(err)}`);
+  }
+});
+
+app.get('/api/twitch/predictions', (_req: Request, res: Response) => {
+  res.json({ success: true, predictions: [...activePredictions.values()] });
+});
+
+app.post('/api/twitch/bet', async (req: Request, res: Response) => {
+  try {
+    const { accountId, eventId, outcomeId, points } = req.body ?? {};
+    if (!accountId || !eventId || !outcomeId) {
+      fail(res, 400, 'Нужны accountId, eventId и outcomeId');
+      return;
+    }
+
+    const event = activePredictions.get(String(eventId));
+    if (!event || event.status !== 'ACTIVE') {
+      fail(res, 409, 'Предикшн не активен — ставка невозможна');
+      return;
+    }
+
+    const stake = Math.floor(Number(points));
+    if (!Number.isFinite(stake) || stake < 10) {
+      fail(res, 400, 'Минимальная ставка Twitch — 10 баллов');
+      return;
+    }
+
+    const gql = await registry.client(String(accountId));
+    const predictionId = await gql.makePrediction(event.id, String(outcomeId), stake);
+    res.json({ success: true, predictionId, message: `Ставка ${stake} принята` });
+  } catch (err) {
+    fail(res, 500, `Ставка не прошла: ${errorMessage(err)}`);
+  }
+});
+
+// ---------------------------------------------------------------- ИИ-анализ
+
+app.post('/api/predict', async (req: Request, res: Response) => {
+  try {
+    const { accountId, channelLogin, eventId } = req.body ?? {};
+
+    // Режим 1: анализ живого предикшна по данным PubSub и реального баланса.
+    if (eventId) {
+      const event = activePredictions.get(String(eventId));
+      if (!event) {
+        fail(res, 404, 'Предикшн не найден среди активных');
+        return;
+      }
+
+      let balance = 0;
+      if (accountId && channelLogin) {
+        const gql = await registry.client(String(accountId));
+        const snapshots = await monitor.getBalances(String(accountId), gql, [String(channelLogin)], {
+          maxAgeMs: 30_000,
+        });
+        balance = snapshots.get(String(channelLogin).toLowerCase())?.balance ?? 0;
+      }
+
+      const advice = await advisor.advise({
+        channelLogin: String(channelLogin ?? event.channelId),
+        game: null,
+        title: event.title,
+        balance,
+        outcomes: event.outcomes.map((outcome, index) => ({
+          id: outcome.id,
+          title: outcome.title,
+          points: outcome.points,
+          users: outcome.users,
+          odds: oddsFor(event.outcomes, index),
+        })),
+        chat: [],
+        secondsLeft: secondsUntilClose(event),
+      });
+
+      if (!advice) {
+        fail(res, 503, advisor.enabled ? 'ИИ не ответил' : 'ИИ не настроен: задайте GEMINI_API_KEY или AI_BASE_URL');
+        return;
+      }
+
+      const settings = resolveStreamerSettings(
+        String(channelLogin ?? event.channelId),
+        await store.read(),
+        accountId ? ((await registry.find(String(accountId))) ?? undefined) : undefined,
+      );
+
+      res.json({
+        success: true,
+        analysis: toLegacyAnalysis(advice, event, balance, settings.bet),
+        meta: { model: advice.model },
+      });
+      return;
+    }
+
+    // Режим 2: ручной анализ присланных исходов (без выдуманного баланса).
+    const { streamer, game, title, outcomes = [], streamerContext } = req.body ?? {};
+    if (!title || !Array.isArray(outcomes) || outcomes.length < 2) {
+      fail(res, 400, 'Нужны title и минимум два исхода');
+      return;
+    }
+
+    let balance = Number(req.body?.userPoints);
+    if ((!Number.isFinite(balance) || balance <= 0) && accountId && channelLogin) {
+      const gql = await registry.client(String(accountId));
+      const snapshots = await monitor.getBalances(String(accountId), gql, [String(channelLogin)], { maxAgeMs: 0 });
+      balance = snapshots.get(String(channelLogin).toLowerCase())?.balance ?? 0;
+    }
+    if (!Number.isFinite(balance) || balance <= 0) {
+      fail(res, 400, 'Неизвестен баланс канала: укажите accountId + channelLogin или userPoints');
+      return;
+    }
+
+    const mapped = outcomes.map((outcome: any) => ({
+      id: String(outcome.id),
+      title: String(outcome.title),
+      points: Number(outcome.totalPoints ?? 0),
+      users: Number(outcome.usersCount ?? 0),
+      odds: Number(outcome.odds) || null,
+    }));
+
+    const advice = await advisor.advise({
+      channelLogin: String(streamer ?? 'unknown'),
+      game: game ?? null,
+      title: String(title),
+      balance,
+      outcomes: mapped,
+      chat: Array.isArray(req.body?.chat) ? req.body.chat.slice(-40).map(String) : [],
+      secondsLeft: Number(req.body?.secondsLeft ?? 60),
+    });
+
+    if (!advice) {
+      fail(res, 503, advisor.enabled ? 'ИИ не ответил' : 'ИИ не настроен: задайте GEMINI_API_KEY или AI_BASE_URL');
+      return;
+    }
+
+    const pseudoEvent: PredictionEvent = {
+      id: 'manual',
+      channelId: '',
+      title: String(title ?? streamerContext ?? ''),
+      status: 'ACTIVE',
+      outcomes: mapped.map((outcome) => ({
+        id: outcome.id,
+        title: outcome.title,
+        color: null,
+        points: outcome.points,
+        users: outcome.users,
+        topPoints: 0,
+      })),
+      windowSeconds: Number(req.body?.secondsLeft ?? 60),
+      createdAt: new Date().toISOString(),
+      lockedAt: null,
+      endedAt: null,
+      winningOutcomeId: null,
+    };
+
+    res.json({
+      success: true,
+      analysis: toLegacyAnalysis(
+        advice,
+        pseudoEvent,
+        balance,
+        resolveStreamerSettings(String(streamer ?? 'unknown'), await store.read()).bet,
+      ),
+      meta: { model: advice.model },
+    });
+  } catch (err) {
+    fail(res, 500, `Ошибка ИИ-анализа: ${errorMessage(err)}`);
+  }
+});
+
+function secondsUntilClose(event: PredictionEvent): number {
+  const created = event.createdAt ? Date.parse(event.createdAt) : NaN;
+  if (!Number.isFinite(created) || event.windowSeconds <= 0) return 60;
+  return (created + event.windowSeconds * 1000 - Date.now()) / 1000;
+}
+
+function toLegacyAnalysis(advice: any, event: PredictionEvent, balance: number, bet?: { percentage: number; maxPoints: number; stealthMode: boolean }) {
+  const index = event.outcomes.findIndex((outcome) => outcome.id === advice.outcomeId);
+  const outcome = index >= 0 ? event.outcomes[index] : null;
+  const odds = index >= 0 ? oddsFor(event.outcomes, index) : null;
+  const risk = 'BALANCED' as const;
+
+  // Сумма должна совпадать с той, что реально поставит miner.ts,
+  // иначе панель показывает одно, а бот ставит другое.
+  const recommended =
+    advice.decision === 'BET'
+      ? bet
+        ? stakeFor(
+            {
+              strategy: 'SMART',
+              percentage: bet.percentage,
+              percentageGap: 20,
+              maxPoints: bet.maxPoints,
+              minimumPoints: 0,
+              stealthMode: bet.stealthMode,
+              delayMode: 'FROM_END',
+              delay: 0,
+              delayPercent: 40,
+              filter: null,
+            },
+            balance,
+            outcome?.topPoints ?? 0,
+          )
+        : computeStake({ balance, odds: odds ?? 1, probability: advice.probability, risk })
+      : 0;
+
+  return {
+    decision: advice.decision,
+    selectedOutcomeId: advice.outcomeId ?? '',
+    selectedOutcomeTitle: outcome?.title ?? '',
+    estimatedWinProbability: advice.probability,
+    confidenceScore: advice.confidence,
+    expectedValue: Number((advice.probability * (odds ?? 1) - 1).toFixed(3)),
+    recommendedPoints: recommended,
+    reasoningSummary: advice.reason,
+    keyFactors: advice.factors,
+    riskWarning: 'Twitch Predictions — игра с отрицательным матожиданием у большинства участников.',
+  };
+}
+
+// ---------------------------------------------------------------- статистика
+
+app.get('/api/stats', async (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : undefined;
+  await bets.load();
+  await pointsStats.load();
+  res.json({
+    success: true,
+    stats: bets.stats(accountId),
+    bets: bets.list(accountId, 100),
+    points: accountId ? pointsStats.summary(accountId) : null,
+  });
+});
+
+/** Диагностика: что реально происходит с просмотром и дропсами. */
+app.get('/api/watch/status', (req: Request, res: Response) => {
+  const accountId = String(req.query.accountId ?? '');
+  const status = accountId ? miner.watchStatus(accountId) : null;
+
+  if (!status) {
+    fail(res, 404, 'Аккаунт не запущен');
+    return;
+  }
+
+  res.json({ success: true, ...status });
+});
+
+/** Отдельный эндпоинт для «Общей статистики очков» в панели. */
+app.get('/api/stats/points', async (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+
+  await pointsStats.load();
+  res.json({ success: true, ...pointsStats.summary(accountId) });
+});
+
+// ---------------------------------------------------------------- SSL
+
+let sslLastRenewedAt = new Date().toISOString();
+// Пути известны сразу; сам сертификат создаётся в bootstrap (асинхронно).
+const ssl = {
+  certPath: path.join(ROOT, 'certs', 'cert.pem'),
+  keyPath: path.join(ROOT, 'certs', 'key.pem'),
+};
+
+async function ensureSelfSignedCert() {
+  const certsDir = path.join(ROOT, 'certs');
+  const certPath = path.join(certsDir, 'cert.pem');
+  const keyPath = path.join(certsDir, 'key.pem');
+
+  await fs.promises.mkdir(certsDir, { recursive: true });
+  if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {
+    const attrs = [
+      { name: 'commonName', value: 'Twitch-Points-Miner-AI' },
+      { name: 'organizationName', value: 'Self-Signed' },
+      { name: 'countryName', value: 'US' },
+    ];
+    const notAfterDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+    const pkey = await selfsigned.generate(attrs, { keySize: 2048, notAfterDate, algorithm: 'sha256' });
+    await fs.promises.writeFile(certPath, pkey.cert, 'utf8');
+    await fs.promises.writeFile(keyPath, pkey.private, 'utf8');
+    sslLastRenewedAt = new Date().toISOString();
+    console.log('[SSL] самоподписанный сертификат создан');
+  }
+  return { certPath, keyPath };
+}
+
+app.get('/api/ssl/info', (_req: Request, res: Response) => {
+  const exists = fs.existsSync(ssl.certPath) && fs.existsSync(ssl.keyPath);
+  res.json({
+    success: true,
+    sslConfigured: exists,
+    issuer: 'Twitch-Points-Miner-AI (Self-Signed)',
+    lastRenewedAt: sslLastRenewedAt,
+    status: exists ? 'Active' : 'Pending',
+  });
+});
+
+app.post('/api/ssl/generate-self-signed', async (_req: Request, res: Response) => {
+  try {
+    for (const file of [ssl.certPath, ssl.keyPath]) {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    await ensureSelfSignedCert();
+    res.json({ success: true, message: '✅ Сертификат перевыпущен', generatedAt: sslLastRenewedAt });
+  } catch (err) {
+    fail(res, 500, `Не удалось перевыпустить сертификат: ${errorMessage(err)}`);
+  }
+});
+
+// ---------------------------------------------------------------- health
+
+app.get('/api/health', async (_req: Request, res: Response) => {
+  const config = await store.read();
+  res.json({
+    success: true,
+    uptimeSec: Math.round(process.uptime()),
+    accounts: (config.accounts ?? []).length,
+    activeMonitors: miner.activeAccountIds,
+    activePredictions: activePredictions.size,
+    ai: advisor.enabled,
+  });
+});
+
+// ---------------------------------------------------------------- фронтенд
+
+if (process.env.NODE_ENV !== 'production') {
+  // Vite нужен только в dev-режиме; в собранной версии зависимость не грузится.
+  void (async () => {
+    const viteModule = 'vite';
+    const { createServer: createViteServer } = (await import(viteModule)) as typeof import('vite');
+    const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
+    app.use(vite.middlewares);
+  })().catch((err) => console.warn('[dev] Vite не запустился:', err));
+} else {
+  const distPath = path.join(ROOT, 'dist');
+  app.use(express.static(distPath));
+  app.get('*', (_req: Request, res: Response) => res.sendFile(path.join(distPath, 'index.html')));
+}
+
+// ---------------------------------------------------------------- запуск
+
+const server = http.createServer(app);
+
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  // Сокет отдаёт события аккаунта — без сессии не пускаем.
+  verifyClient: (info, done) => {
+    const session = sessionInfo(info.req.headers.cookie);
+    const open = !isBrowserDisabled() && !isPasswordEnabled() && !telegramAuthEnabled;
+
+    if (session && (!isBrowserDisabled() || session.telegramId !== null)) done(true);
+    else if (open) done(true);
+    else done(false, 401, 'Требуется авторизация');
+  },
+});
+bus.on('event', (event) => {
+  const payload = JSON.stringify(event);
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload);
+  }
+});
+wss.on('connection', (socket) => {
+  socket.send(JSON.stringify({ type: 'history', at: new Date().toISOString(), events: history }));
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`🚀 Панель: http://${HOST}:${PORT}`);
+  console.log(`   ИИ: ${advisor.enabled ? advisor.modelName : 'не настроен (GEMINI_API_KEY / AI_BASE_URL)'}`);
+  void bootstrap();
+});
+
+async function bootstrap(): Promise<void> {
+  await ensureSelfSignedCert();
+  await bets.load();
+  await pointsStats.load();
+  await miner.sync();
+  await miner.refreshLiveChannels();
+
+  // Опциональный HTTPS-порт (панель часто открывают по https)
+  const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 3443);
+  if (process.env.USE_HTTPS === 'true') {
+    try {
+      https
+        .createServer(
+          { key: fs.readFileSync(ssl.keyPath), cert: fs.readFileSync(ssl.certPath) },
+          app,
+        )
+        .listen(HTTPS_PORT, HOST, () => console.log(`🔒 HTTPS: https://${HOST}:${HTTPS_PORT}`));
+    } catch (err) {
+      log('warn', `HTTPS не поднялся: ${errorMessage(err)}`);
+    }
+  }
+
+  const tick = async () => {
+    const config = await store.read();
+    const seconds = Math.max(30, Number(config.minerSettings?.statusPollSeconds ?? 60));
+    try {
+      await miner.refreshLiveChannels();
+    } catch (err) {
+      log('warn', `Цикл статусов: ${errorMessage(err)}`);
+    }
+    setTimeout(tick, seconds * 1000);
+  };
+  void tick();
+
+  // Пересборка рантаймов при ручном изменении config.json.
+  setInterval(() => {
+    void miner.sync().catch(() => undefined);
+  }, 30_000).unref();
+}
+
+export { app, server };
