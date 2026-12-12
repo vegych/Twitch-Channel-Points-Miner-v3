@@ -93,7 +93,7 @@ export class AiAdvisor {
 
   get modelName(): string {
     if (this.options.baseUrl) return this.options.model ?? process.env.AI_MODEL ?? 'gpt-4o-mini';
-    return this.activeModel ?? this.options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
+    return this.activeModel ?? this.options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
   }
 
   async advise(
@@ -142,54 +142,53 @@ export class AiAdvisor {
   private async callModel(prompt: string, timeout: number): Promise<string> {
     if (this.options.baseUrl) return this.callOpenAiCompatible(prompt);
 
-    // Twitch-подобно Gemini тоже ротирует модели: 2.5-flash уже недоступен
-    // новым ключам. Пробуем по цепочке, а не падаем с 404/503.
-    const configured = this.options.geminiModel ?? process.env.GEMINI_MODEL;
+    // Один запрос на проход. Раньше здесь была гонка трёх моделей —
+    // это втрое быстрее сжигало дневную квоту free tier.
+    const configured =
+      this.activeModel ?? this.options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
     const candidates = [
       configured,
-      'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
+      'gemini-3.5-flash',
       'gemini-flash-latest',
     ].filter((model, index, all): model is string => Boolean(model) && all.indexOf(model) === index);
 
-    // Модель, которая уже ответила, пробуем первой: не платим 10+ секунд
-    // за перегруженные 3.8/3.7 на каждой ставке.
-    const ordered = [this.activeModel, ...candidates].filter(
-      (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
-    );
+    const started = Date.now();
+    let lastError = '';
 
-    // Гонка, а не очередь: при перегрузке одной модели последовательный
-    // перебор съедает 20+ секунд, и ставка не успевает в окно.
-    const racers = ordered.slice(0, 3);
-    const attempts = racers.map(async (model) => {
-      const response = await withTimeout(
-        this.gemini!.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            systemInstruction: SYSTEM_PROMPT,
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
-        }),
-        Math.min(14_000, timeout),
-      );
+    for (const model of candidates) {
+      const remaining = timeout - (Date.now() - started);
+      if (remaining < 2000) break;
 
-      const text = response.text ?? '';
-      if (!text.trim()) throw new Error(`пустой ответ ${model}`);
-      return { model, text };
-    });
+      try {
+        const response = await withTimeout(
+          this.gemini!.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction: SYSTEM_PROMPT,
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+            },
+          }),
+          Math.min(14_000, remaining),
+        );
 
-    try {
-      const winner = await Promise.any(attempts);
-      this.activeModel = winner.model;
-      return winner.text;
-    } catch (err) {
-      const reasons = (err as AggregateError).errors?.map((item) => (item as Error).message) ?? [];
-      throw new Error(reasons.join(' | ').slice(0, 400) || 'ни одна модель Gemini не ответила');
+        const text = response.text ?? '';
+        if (!text.trim()) throw new Error(`пустой ответ ${model}`);
+        this.activeModel = model;
+        return text;
+      } catch (err) {
+        const message = (err as Error).message;
+        lastError = `${model}: ${message}`;
+        // 429/квота: другие модели не помогут, не жжём остатки и выходим
+        // на стратегию (и часовую паузу в miner.ts).
+        if (/429|quota|RESOURCE_EXHAUSTED/i.test(message)) break;
+      }
     }
+
+    throw new Error(lastError.slice(0, 400) || 'ни одна модель Gemini не ответила');
   }
 
   private async callOpenAiCompatible(prompt: string): Promise<string> {

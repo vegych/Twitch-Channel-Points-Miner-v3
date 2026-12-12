@@ -719,7 +719,7 @@ export const WebPanelSimulator: React.FC = () => {
       aiSettings: {
         enabled: false,
         provider: "google",
-        modelName: "gemini-1.5-flash",
+        modelName: "gemini-3.5-flash-lite",
         apiKey: "",
         endpointUrl: "https://generativelanguage.googleapis.com",
         confidenceThreshold: 75,
@@ -1122,7 +1122,7 @@ export const WebPanelSimulator: React.FC = () => {
               aiSettings: {
                 enabled: true,
                 provider: "google",
-                modelName: "gemini-1.5-flash",
+                modelName: "gemini-3.5-flash-lite",
                 apiKey: "",
                 endpointUrl: "https://generativelanguage.googleapis.com",
                 confidenceThreshold: 75,
@@ -2183,7 +2183,7 @@ export const WebPanelSimulator: React.FC = () => {
         aiSettings: {
           enabled: true,
           provider: "google",
-          modelName: "gemini-1.5-flash",
+          modelName: "gemini-3.5-flash-lite",
           apiKey: "",
           endpointUrl: "",
           confidenceThreshold: 75,
@@ -5435,7 +5435,7 @@ twitch_miner.mine(
                                 const p = e.target.value as any;
                                 handleUpdateAiSettings("provider", p);
                                 const defaultModels: Record<string, string> = {
-                                  google: "gemini-1.5-flash",
+                                  google: "gemini-3.5-flash-lite",
                                   openai: "gpt-4o",
                                   anthropic: "claude-3-5-sonnet",
                                   deepseek: "deepseek-reasoner",
@@ -5453,7 +5453,7 @@ twitch_miner.mine(
                               }}
                               className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono text-xs font-bold"
                             >
-                              <option value="google">🌟 Google Gemini (Gemini 1.5 Flash / Pro)</option>
+                              <option value="google">🌟 Google Gemini (Gemini 3.5 Flash-Lite / Flash)</option>
                               <option value="openai">🧠 OpenAI (GPT-4o / o3-mini)</option>
                               <option value="anthropic">⚡ Anthropic (Claude 3.5 Sonnet)</option>
                               <option value="deepseek">🎯 DeepSeek AI (DeepSeek R1 Reasoning)</option>
@@ -5476,17 +5476,17 @@ twitch_miner.mine(
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => handleUpdateAiSettings("modelName", "gemini-1.5-flash")}
+                                    onClick={() => handleUpdateAiSettings("modelName", "gemini-3.5-flash-lite")}
                                     className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300"
                                   >
-                                    gemini-1.5-flash
+                                    gemini-3.5-flash-lite
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleUpdateAiSettings("modelName", "gemini-1.5-pro")}
+                                    onClick={() => handleUpdateAiSettings("modelName", "gemini-3.5-flash")}
                                     className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300"
                                   >
-                                    gemini-1.5-pro
+                                    gemini-3.5-flash
                                   </button>
                                 </>
                               )}
