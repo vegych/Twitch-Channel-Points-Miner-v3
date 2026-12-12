@@ -1068,14 +1068,13 @@ export class AccountRuntime {
             model: finalAdvice.model,
           };
         } else {
-          log('info', `🤖 ИИ: SKIP (${finalAdvice.confidence}%) · «${event.title}» — ${finalAdvice.reason}`, {
+          // ИИ не уверен или просит SKIP — не пропускаем предикшн,
+          // а отдаём выбор обычной стратегии (она уже посчитана выше).
+          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · «${event.title}» — ${finalAdvice.reason}. Ставим по стратегии.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
-            betEvent: 'BET_FILTERS',
           });
-          emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, advice: finalAdvice, skipped: true });
-          return;
         }
       } else {
         log('warn', `[${this.account.username}] ИИ не ответил · берём стратегию «${event.title}»`, {
@@ -1085,7 +1084,15 @@ export class AccountRuntime {
       }
     }
 
-    // ИИ выключен или не ответил — исход выбирает стратегия.
+    // ИИ выключен, не ответил или его исход не найден — решает стратегия.
+    if (decision && !event.outcomes.some((outcome) => outcome.id === decision?.outcomeId)) {
+      log('warn', `🤖 ИИ вернул неизвестный исход · берём стратегию «${event.title}»`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      decision = null;
+    }
     if (!decision) {
       decision = {
         outcomeId: String(strategy.outcomeId),
