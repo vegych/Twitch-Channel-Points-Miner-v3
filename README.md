@@ -193,6 +193,23 @@ src/                   React panel (Mini App)
 scripts/               release builds, installer, Cloudflare helpers
 ```
 
+## Languages
+
+The panel, Telegram bot and key notifications support six languages:
+
+| Code | Language |
+|---|---|
+| `ru` | Русский |
+| `en` | English |
+| `es` | Español |
+| `de` | Deutsch |
+| `zh` | 中文 |
+| `fr` | Français |
+
+Switch the language in **Settings → language selector** (top right). The choice is stored in `config.json → minerSettings.language` and is applied to the Mini App, bot commands and event notifications without restarting the service.
+
+UI strings live in `src/i18n.ts`, server messages in `server/i18n.ts` — add a new phrase there to extend the translation.
+
 ## Credits and borrowed ideas
 
 This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:

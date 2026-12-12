@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import QRCode from "qrcode";
 import { generateTotp, verifyTotp, getOtpauthUri, generateBase32Secret, getTotpSecondsRemaining } from "../utils/totp";
+import { LANGUAGES, normalizeLanguage, useDomTranslation, type Language } from "../i18n";
 import {
   LayoutDashboard,
   TrendingUp,
@@ -404,6 +405,8 @@ export const TELEGRAM_EVENTS_LIST = [
 
 export interface MinerSettings {
   priority: ("STREAK" | "DROPS" | "ORDER")[];
+  /** Язык интерфейса, бота и уведомлений. */
+  language?: Language;
   /** Порядок обычного просмотра, когда стрики и дропсы уже отработаны. */
   watchOrder?: "POINTS_DESC" | "POINTS_ASC" | "FOLLOWED_NEW" | "FOLLOWED_OLD" | "RANDOM";
   followersOrder: "ASC" | "DESC";
@@ -642,6 +645,7 @@ export const WebPanelSimulator: React.FC = () => {
     } catch {}
     return {
       priority: ["STREAK", "DROPS", "ORDER"],
+      language: "ru",
       followersOrder: "ASC",
       claimDropsStartup: false,
       enableAnalytics: false,
@@ -784,6 +788,16 @@ export const WebPanelSimulator: React.FC = () => {
       localStorage.setItem("twitch_miner_active_tab", tab);
     } catch {}
   };
+
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      return normalizeLanguage(localStorage.getItem("twitch_miner_language"));
+    } catch {
+      return "ru";
+    }
+  });
+  // Переводит текстовые узлы интерфейса на выбранный язык.
+  useDomTranslation(language);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
 
   // Synchronization refs to avoid stale closures in background polling loops
@@ -1217,6 +1231,14 @@ export const WebPanelSimulator: React.FC = () => {
     notifyHotReload();
   };
 
+  const handleLanguageChange = (next: Language) => {
+    setLanguage(next);
+    try {
+      localStorage.setItem("twitch_miner_language", next);
+    } catch {}
+    handleUpdateMinerSetting("language", next);
+  };
+
   const handleUpdateStreamerDefault = <K extends keyof MinerSettings["streamerDefaults"]>(
     key: K,
     value: MinerSettings["streamerDefaults"][K]
@@ -1344,6 +1366,9 @@ export const WebPanelSimulator: React.FC = () => {
             setEnableInlineButtons(Boolean(cfg.telegram.enableInlineButtons));
           }
           if (cfg.minerSettings) {
+            if (cfg.minerSettings.language) {
+              setLanguage(normalizeLanguage(cfg.minerSettings.language));
+            }
             setMinerSettings((prev) => ({
               ...prev,
               ...cfg.minerSettings,
@@ -3511,9 +3536,24 @@ twitch_miner.mine(
             </button>
           </div>
 
-          <div className="text-xs font-mono text-slate-400 hidden lg:flex items-center gap-2 bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-800/50">
-            <span>Выбранный аккаунт:</span>
-            <strong className="text-white font-extrabold">{selectedAccount.username}</strong>
+          <div className="flex items-center gap-2">
+            <select
+              value={language}
+              onChange={(e) => handleLanguageChange(normalizeLanguage(e.target.value))}
+              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold text-purple-200 cursor-pointer focus:border-purple-500 focus:outline-none"
+              title="Interface language"
+              data-no-i18n
+            >
+              {LANGUAGES.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.flag} {item.name}
+                </option>
+              ))}
+            </select>
+            <div className="text-xs font-mono text-slate-400 hidden lg:flex items-center gap-2 bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-800/50">
+              <span>Выбранный аккаунт:</span>
+              <strong className="text-white font-extrabold">{selectedAccount.username}</strong>
+            </div>
           </div>
         </div>
 
@@ -4411,6 +4451,22 @@ twitch_miner.mine(
                   <p className="text-xs text-slate-400 mt-1">
                     Управление мульти-аккаунтами, ИИ движком, блок-листом и 2FA
                   </p>
+                </div>
+
+                <div className="flex items-center gap-2" data-no-i18n>
+                  <Globe className="w-4 h-4 text-purple-300" />
+                  <select
+                    value={language}
+                    onChange={(e) => handleLanguageChange(normalizeLanguage(e.target.value))}
+                    className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-purple-200 cursor-pointer focus:border-purple-500 focus:outline-none"
+                    title="Язык интерфейса / Interface language"
+                  >
+                    {LANGUAGES.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.flag} {item.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

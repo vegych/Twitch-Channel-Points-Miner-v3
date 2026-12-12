@@ -77,6 +77,8 @@ export function defaultConfig(): PanelConfig {
       dropsPreemptMinutes: 15,
       /** Порядок обычного просмотра: POINTS_DESC | POINTS_ASC | FOLLOWED_NEW | FOLLOWED_OLD | RANDOM. */
       watchOrder: 'POINTS_DESC',
+      /** Язык интерфейса, бота и уведомлений: ru | en | es | de | zh | fr. */
+      language: 'ru',
       streamerDefaults: {
         makePredictions: true,
         claimDrops: true,

@@ -3,6 +3,7 @@
 import type { BotHandlers } from './bot';
 import type { ConfigStore, AccountRecord } from '../store';
 import type { MinerManager } from '../miner';
+import { t, normalizeLanguage } from '../i18n';
 
 export interface HandlerDeps {
   store: ConfigStore;
@@ -11,23 +12,24 @@ export interface HandlerDeps {
 
 export function createTelegramHandlers(deps: HandlerDeps): BotHandlers {
   return {
-    pause: () => setAllStatuses(deps, 'paused', '⏸ Фарм остановлен'),
-    resume: () => setAllStatuses(deps, 'running', '▶️ Фарм запущен'),
+    pause: () => setAllStatuses(deps, 'paused', 'bot.paused'),
+    resume: () => setAllStatuses(deps, 'running', 'bot.resumed'),
   };
 }
 
 async function setAllStatuses(
   deps: HandlerDeps,
   status: AccountRecord['status'],
-  message: string,
+  messageKey: string,
 ): Promise<string> {
   const config = await deps.store.read();
+  const lang = normalizeLanguage(config.minerSettings?.language);
   const accounts = (config.accounts ?? []).map((account) => ({ ...account, status }));
 
-  if (accounts.length === 0) return 'Аккаунтов нет';
+  if (accounts.length === 0) return t(lang, 'bot.noAccounts');
 
   await deps.store.patch({ accounts });
   await deps.miner.sync();
 
-  return `${message} (аккаунтов: ${accounts.length})`;
+  return t(lang, messageKey, { count: accounts.length });
 }

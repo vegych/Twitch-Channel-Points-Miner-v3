@@ -39,6 +39,7 @@ import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
 import { createTelegramHandlers } from './server/telegram/handlers';
 import { classifyTelegramEvent } from './server/telegram/events';
+import { normalizeLanguage } from './server/i18n';
 
 // Портативная сборка (pkg/SEA) запускается как .exe: данные и .env лежат
 // рядом с исполняемым файлом, а не в текущем каталоге проводника.
@@ -129,6 +130,7 @@ const telegramBot = new TelegramBot({
   chatId: process.env.TELEGRAM_CHAT_ID,
   allowedIds: telegramAllowedIds,
   miniAppUrl: process.env.MINIAPP_URL,
+  getLanguage: () => normalizeLanguage(store.readSync().minerSettings?.language),
   handlers: createTelegramHandlers({ store, miner }),
   // Панель хранит выбранные события в minerSettings.notifications.telegram.events.
   isEventEnabled: async (event: any) => {
@@ -269,6 +271,7 @@ app.post('/api/config', async (req: Request, res: Response) => {
   try {
     const patch = req.body ?? {};
     const current = await store.read();
+    const previousLanguage = normalizeLanguage(current.minerSettings?.language);
 
     // Защита от случайной перезаписи: пустой массив аккаунтов
     // не должен стирать уже авторизованные аккаунты.
@@ -284,6 +287,10 @@ app.post('/api/config', async (req: Request, res: Response) => {
     const updated = await store.patch(patch);
     res.json({ success: true, message: '✅ Настройки сохранены в config.json', config: updated });
     void miner.sync().then(() => miner.refreshLiveChannels());
+    // Язык мог измениться — обновляем команды и кнопку бота (только при смене языка).
+    if (normalizeLanguage(updated.minerSettings?.language) !== previousLanguage) {
+      void telegramBot.refreshCommands().catch(() => undefined);
+    }
   } catch (err) {
     fail(res, 500, `Не удалось записать config.json: ${errorMessage(err)}`);
   }

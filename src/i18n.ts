@@ -1,0 +1,465 @@
+/**
+ * Локализация интерфейса: русский (исходный), английский, испанский,
+ * немецкий, китайский и французский.
+ *
+ * Перевод применяется к текстовым узлам по точному совпадению, поэтому
+ * данные пользователя (ники каналов, сообщения чата) не переводятся.
+ */
+
+import { useEffect } from 'react';
+
+export type Language = 'ru' | 'en' | 'es' | 'de' | 'zh' | 'fr';
+
+export const LANGUAGES: Array<{ code: Language; name: string; flag: string }> = [
+  { code: 'ru', name: 'Русский', flag: '🇷🇺' },
+  { code: 'en', name: 'English', flag: '🇬🇧' },
+  { code: 'es', name: 'Español', flag: '🇪🇸' },
+  { code: 'de', name: 'Deutsch', flag: '🇩🇪' },
+  { code: 'zh', name: '中文', flag: '🇨🇳' },
+  { code: 'fr', name: 'Français', flag: '🇫🇷' },
+];
+
+export function normalizeLanguage(value: unknown): Language {
+  const code = String(value ?? '').toLowerCase().slice(0, 2);
+  return LANGUAGES.some((item) => item.code === code) ? (code as Language) : 'ru';
+}
+
+/** Русская строка → перевод. Ключи совпадают с текстом в JSX. */
+const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
+  en: {
+    '📊 Статистика поинтов (Дашборд)': '📊 Points statistics (Dashboard)',
+    '⚙️ Все Настройки': '⚙️ All settings',
+    'Выбранный аккаунт:': 'Selected account:',
+    '👥 Аккаунты': '👥 Accounts',
+    '🎯 Приоритет & IRC': '🎯 Priority & IRC',
+    '🎲 Ставки & ИИ': '🎲 Bets & AI',
+    '🔒 SSL / HTTPS': '🔒 SSL / HTTPS',
+    '🚫 Блок-Лист': '🚫 Blacklist',
+    '⏱️ Anti-Detect': '⏱️ Anti-Detect',
+    '🤖 Telegram': '🤖 Telegram',
+    '🔑 Google Auth 2FA': '🔑 Google Auth 2FA',
+    '💻 Экспорт Python': '💻 Python export',
+    'Центр управления настройками и ИИ': 'Settings & AI control center',
+    '🚀 Фарм/Бонусы': '🚀 Farm/Bonuses',
+    '📊 Ставки ИИ': '📊 AI bets',
+    '🎁 Drops': '🎁 Drops',
+    '⚙️ Системные': '⚙️ System',
+    '▶️ Запустить все аккаунты': '▶️ Start all accounts',
+    '⏸ Остановить все аккаунты': '⏸ Stop all accounts',
+    '🔙 К выбору аккаунтов': '🔙 Back to accounts',
+    'Сохранить': 'Save',
+    'Отмена': 'Cancel',
+    'Копировать': 'Copy',
+    'Скопировано!': 'Copied!',
+    'Скачать': 'Download',
+    'Обновить': 'Refresh',
+    'Удалить': 'Delete',
+    'Добавить': 'Add',
+    'Онлайн': 'Online',
+    'Оффлайн': 'Offline',
+    'Баланс': 'Balance',
+    'Сегодня': 'Today',
+    'Всего': 'Total',
+    'Статус': 'Status',
+    'Канал': 'Channel',
+    'Стример': 'Streamer',
+    'Очки': 'Points',
+    'Прогресс': 'Progress',
+    'Запустить': 'Start',
+    'Остановить': 'Stop',
+    'Пауза': 'Pause',
+    'Продолжить': 'Resume',
+    'Выход': 'Logout',
+    'Настройки': 'Settings',
+    'Статистика': 'Statistics',
+    'Логи': 'Logs',
+    'Активные каналы': 'Active channels',
+    'Язык интерфейса': 'Interface language',
+    'Язык': 'Language',
+    'Стрик': 'Streak',
+    'Сундук': 'Chest',
+    'Рейд': 'Raid',
+    'Упоминание': 'Mention',
+    '+ Добавить': '+ Add',
+    '+ Добавить аккаунт Twitch': '+ Add Twitch account',
+    '⚪ Оффлайн каналы всегда снизу (по алфавиту A-Z)': '⚪ Offline channels always at the bottom (A-Z)',
+    '✓ сегодня': '✓ today',
+    '➕ Добавить аккаунт Twitch': '➕ Add Twitch account',
+    '👥 Нет добавленных аккаунтов Twitch': '👥 No Twitch accounts added',
+    '📋 Вставить список своих подписок': '📋 Paste my subscriptions',
+    '📋 Указать подписки': '📋 Specify subscriptions',
+    '🔄 Подтянуть мои подписки Twitch': '🔄 Sync my Twitch subscriptions',
+    '🗑️ Очистить': '🗑️ Clear',
+    '🟢 Активные каналы всегда сверху (по алфавиту A-Z)': '🟢 Active channels always on top (A-Z)',
+    'Авто-клейм включен: скрипт заберет Drop сразу при достижении 100%': 'Auto-claim enabled: drops are claimed at 100%',
+    'Активно каналов:': 'Active channels:',
+    'В системе пока нет активных аккаунтов Twitch': 'No active Twitch accounts yet',
+    'В ЧС': 'Blacklisted',
+    'График канала': 'Channel chart',
+    'Действия': 'Actions',
+    'Живой лог фарма (Интерактивный скроллинг и поиск по логам):': 'Live farming log (scroll and search):',
+    'за вычетом каналов из Черного Списка.': 'excluding channels from the blacklist.',
+    'Забрать в инвентарь Twitch 🎁': 'Claim to Twitch inventory 🎁',
+    'Загрузить тестовый демо-аккаунт': 'Load test demo account',
+    'Индивидуальная статистика канала:': 'Per-channel statistics:',
+    'История баллов канала пока пуста': 'Channel points history is empty',
+    'Кампания Drops:': 'Drops campaign:',
+    'Каналы в процессе фарма': 'Channels being farmed',
+    'Категория': 'Category',
+    'Награда получена (100%)': 'Reward received (100%)',
+    'Награда:': 'Reward:',
+    'Нафармлено сегодня': 'Farmed today',
+    'Прогресс просмотра трансляции:': 'Stream watch progress:',
+    'Процесс запущен': 'Process running',
+    'Процесс остановлен': 'Process stopped',
+    'Сбор Drops': 'Drops farming',
+    'Скрипт настроен отслеживать': 'The script is configured to track',
+    'Сортировка:': 'Sort:',
+    'Статус процесса:': 'Process status:',
+    'Стрик просмотра': 'Watch streak',
+    'Текущий баланс': 'Current balance',
+    'только каналы из ваших личных подписок Twitch': 'only channels from your personal Twitch subscriptions',
+    'LIVE (Фарм)': 'LIVE (Farming)',
+  },
+  es: {
+    '📊 Статистика поинтов (Дашборд)': '📊 Estadísticas de puntos (Panel)',
+    '⚙️ Все Настройки': '⚙️ Todos los ajustes',
+    'Выбранный аккаунт:': 'Cuenta seleccionada:',
+    '👥 Аккаунты': '👥 Cuentas',
+    '🎯 Приоритет & IRC': '🎯 Prioridad e IRC',
+    '🎲 Ставки & ИИ': '🎲 Apuestas e IA',
+    '🔒 SSL / HTTPS': '🔒 SSL / HTTPS',
+    '🚫 Блок-Лист': '🚫 Lista negra',
+    '⏱️ Anti-Detect': '⏱️ Anti-Detect',
+    '🤖 Telegram': '🤖 Telegram',
+    '🔑 Google Auth 2FA': '🔑 Google Auth 2FA',
+    '💻 Экспорт Python': '💻 Exportar Python',
+    'Центр управления настройками и ИИ': 'Centro de ajustes e IA',
+    '🚀 Фарм/Бонусы': '🚀 Farmeo/Bonos',
+    '📊 Ставки ИИ': '📊 Apuestas IA',
+    '🎁 Drops': '🎁 Drops',
+    '⚙️ Системные': '⚙️ Sistema',
+    '▶️ Запустить все аккаунты': '▶️ Iniciar todas las cuentas',
+    '⏸ Остановить все аккаунты': '⏸ Detener todas las cuentas',
+    '🔙 К выбору аккаунтов': '🔙 Volver a cuentas',
+    'Сохранить': 'Guardar',
+    'Отмена': 'Cancelar',
+    'Копировать': 'Copiar',
+    'Скопировано!': '¡Copiado!',
+    'Скачать': 'Descargar',
+    'Обновить': 'Actualizar',
+    'Удалить': 'Eliminar',
+    'Добавить': 'Añadir',
+    'Онлайн': 'En línea',
+    'Оффлайн': 'Desconectado',
+    'Баланс': 'Saldo',
+    'Сегодня': 'Hoy',
+    'Всего': 'Total',
+    'Статус': 'Estado',
+    'Канал': 'Canal',
+    'Стример': 'Streamer',
+    'Очки': 'Puntos',
+    'Прогресс': 'Progreso',
+    'Запустить': 'Iniciar',
+    'Остановить': 'Detener',
+    'Пауза': 'Pausa',
+    'Продолжить': 'Continuar',
+    'Выход': 'Salir',
+    'Настройки': 'Ajustes',
+    'Статистика': 'Estadísticas',
+    'Логи': 'Registros',
+    'Активные каналы': 'Canales activos',
+    'Язык интерфейса': 'Idioma de la interfaz',
+    'Язык': 'Idioma',
+    'Стрик': 'Racha',
+    'Сундук': 'Cofre',
+    'Рейд': 'Raid',
+    'Упоминание': 'Mención',
+  },
+  de: {
+    '📊 Статистика поинтов (Дашборд)': '📊 Punkte-Statistik (Dashboard)',
+    '⚙️ Все Настройки': '⚙️ Alle Einstellungen',
+    'Выбранный аккаунт:': 'Ausgewähltes Konto:',
+    '👥 Аккаунты': '👥 Konten',
+    '🎯 Приоритет & IRC': '🎯 Priorität & IRC',
+    '🎲 Ставки & ИИ': '🎲 Wetten & KI',
+    '🔒 SSL / HTTPS': '🔒 SSL / HTTPS',
+    '🚫 Блок-Лист': '🚫 Sperrliste',
+    '⏱️ Anti-Detect': '⏱️ Anti-Detect',
+    '🤖 Telegram': '🤖 Telegram',
+    '🔑 Google Auth 2FA': '🔑 Google Auth 2FA',
+    '💻 Экспорт Python': '💻 Python-Export',
+    'Центр управления настройками и ИИ': 'Einstellungs- und KI-Zentrale',
+    '🚀 Фарм/Бонусы': '🚀 Farm/Boni',
+    '📊 Ставки ИИ': '📊 KI-Wetten',
+    '🎁 Drops': '🎁 Drops',
+    '⚙️ Системные': '⚙️ System',
+    '▶️ Запустить все аккаунты': '▶️ Alle Konten starten',
+    '⏸ Остановить все аккаунты': '⏸ Alle Konten stoppen',
+    '🔙 К выбору аккаунтов': '🔙 Zurück zu Konten',
+    'Сохранить': 'Speichern',
+    'Отмена': 'Abbrechen',
+    'Копировать': 'Kopieren',
+    'Скопировано!': 'Kopiert!',
+    'Скачать': 'Herunterladen',
+    'Обновить': 'Aktualisieren',
+    'Удалить': 'Löschen',
+    'Добавить': 'Hinzufügen',
+    'Онлайн': 'Online',
+    'Оффлайн': 'Offline',
+    'Баланс': 'Guthaben',
+    'Сегодня': 'Heute',
+    'Всего': 'Gesamt',
+    'Статус': 'Status',
+    'Канал': 'Kanal',
+    'Стример': 'Streamer',
+    'Очки': 'Punkte',
+    'Прогресс': 'Fortschritt',
+    'Запустить': 'Starten',
+    'Остановить': 'Stoppen',
+    'Пауза': 'Pause',
+    'Продолжить': 'Fortsetzen',
+    'Выход': 'Abmelden',
+    'Настройки': 'Einstellungen',
+    'Статистика': 'Statistik',
+    'Логи': 'Protokolle',
+    'Активные каналы': 'Aktive Kanäle',
+    'Язык интерфейса': 'Sprache der Oberfläche',
+    'Язык': 'Sprache',
+    'Стрик': 'Streak',
+    'Сундук': 'Truhe',
+    'Рейд': 'Raid',
+    'Упоминание': 'Erwähnung',
+  },
+  zh: {
+    '📊 Статистика поинтов (Дашборд)': '📊 积分统计（仪表盘）',
+    '⚙️ Все Настройки': '⚙️ 全部设置',
+    'Выбранный аккаунт:': '已选账号：',
+    '👥 Аккаунты': '👥 账号',
+    '🎯 Приоритет & IRC': '🎯 优先级与 IRC',
+    '🎲 Ставки & ИИ': '🎲 投注与 AI',
+    '🔒 SSL / HTTPS': '🔒 SSL / HTTPS',
+    '🚫 Блок-Лист': '🚫 黑名单',
+    '⏱️ Anti-Detect': '⏱️ 反检测',
+    '🤖 Telegram': '🤖 Telegram',
+    '🔑 Google Auth 2FA': '🔑 Google Auth 2FA',
+    '💻 Экспорт Python': '💻 导出 Python',
+    'Центр управления настройками и ИИ': '设置与 AI 控制中心',
+    '🚀 Фарм/Бонусы': '🚀 挂机/奖励',
+    '📊 Ставки ИИ': '📊 AI 投注',
+    '🎁 Drops': '🎁 掉落',
+    '⚙️ Системные': '⚙️ 系统',
+    '▶️ Запустить все аккаунты': '▶️ 启动所有账号',
+    '⏸ Остановить все аккаунты': '⏸ 停止所有账号',
+    '🔙 К выбору аккаунтов': '🔙 返回账号选择',
+    'Сохранить': '保存',
+    'Отмена': '取消',
+    'Копировать': '复制',
+    'Скопировано!': '已复制！',
+    'Скачать': '下载',
+    'Обновить': '刷新',
+    'Удалить': '删除',
+    'Добавить': '添加',
+    'Онлайн': '在线',
+    'Оффлайн': '离线',
+    'Баланс': '余额',
+    'Сегодня': '今天',
+    'Всего': '总计',
+    'Статус': '状态',
+    'Канал': '频道',
+    'Стример': '主播',
+    'Очки': '积分',
+    'Прогресс': '进度',
+    'Запустить': '启动',
+    'Остановить': '停止',
+    'Пауза': '暂停',
+    'Продолжить': '继续',
+    'Выход': '退出',
+    'Настройки': '设置',
+    'Статистика': '统计',
+    'Логи': '日志',
+    'Активные каналы': '活跃频道',
+    'Язык интерфейса': '界面语言',
+    'Язык': '语言',
+    'Стрик': '连续观看',
+    'Сундук': '宝箱',
+    'Рейд': '突袭',
+    'Упоминание': '提及',
+  },
+  fr: {
+    '📊 Статистика поинтов (Дашборд)': '📊 Statistiques de points (Tableau de bord)',
+    '⚙️ Все Настройки': '⚙️ Tous les réglages',
+    'Выбранный аккаунт:': 'Compte sélectionné :',
+    '👥 Аккаунты': '👥 Comptes',
+    '🎯 Приоритет & IRC': '🎯 Priorité & IRC',
+    '🎲 Ставки & ИИ': '🎲 Paris & IA',
+    '🔒 SSL / HTTPS': '🔒 SSL / HTTPS',
+    '🚫 Блок-Лист': '🚫 Liste noire',
+    '⏱️ Anti-Detect': '⏱️ Anti-Detect',
+    '🤖 Telegram': '🤖 Telegram',
+    '🔑 Google Auth 2FA': '🔑 Google Auth 2FA',
+    '💻 Экспорт Python': '💻 Export Python',
+    'Центр управления настройками и ИИ': 'Centre de réglages et d’IA',
+    '🚀 Фарм/Бонусы': '🚀 Farm/Bonus',
+    '📊 Ставки ИИ': '📊 Paris IA',
+    '🎁 Drops': '🎁 Drops',
+    '⚙️ Системные': '⚙️ Système',
+    '▶️ Запустить все аккаунты': '▶️ Démarrer tous les comptes',
+    '⏸ Остановить все аккаунты': '⏸ Arrêter tous les comptes',
+    '🔙 К выбору аккаунтов': '🔙 Retour aux comptes',
+    'Сохранить': 'Enregistrer',
+    'Отмена': 'Annuler',
+    'Копировать': 'Copier',
+    'Скопировано!': 'Copié !',
+    'Скачать': 'Télécharger',
+    'Обновить': 'Actualiser',
+    'Удалить': 'Supprimer',
+    'Добавить': 'Ajouter',
+    'Онлайн': 'En ligne',
+    'Оффлайн': 'Hors ligne',
+    'Баланс': 'Solde',
+    'Сегодня': 'Aujourd’hui',
+    'Всего': 'Total',
+    'Статус': 'Statut',
+    'Канал': 'Chaîne',
+    'Стример': 'Streamer',
+    'Очки': 'Points',
+    'Прогресс': 'Progression',
+    'Запустить': 'Démarrer',
+    'Остановить': 'Arrêter',
+    'Пауза': 'Pause',
+    'Продолжить': 'Reprendre',
+    'Выход': 'Déconnexion',
+    'Настройки': 'Réglages',
+    'Статистика': 'Statistiques',
+    'Логи': 'Journaux',
+    'Активные каналы': 'Chaînes actives',
+    'Язык интерфейса': 'Langue de l’interface',
+    'Язык': 'Langue',
+    'Стрик': 'Série',
+    'Сундук': 'Coffre',
+    'Рейд': 'Raid',
+    'Упоминание': 'Mention',
+  },
+};
+
+const translatedNodes = new Set<Text>();
+const nodeOriginals = new WeakMap<Text, string>();
+const nodeLastTranslated = new WeakMap<Text, string>();
+const translatedAttrs = new Map<Element, Map<string, string>>();
+const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA']);
+
+function lookup(text: string, lang: Language): string | null {
+  if (lang === 'ru') return null;
+  // Если для языка нет фразы — показываем английскую, а не русскую.
+  return UI_DICT[lang]?.[text] ?? UI_DICT.en[text] ?? null;
+}
+
+function translateTextNode(node: Text, lang: Language): void {
+  const parent = node.parentElement;
+  if (!parent || SKIP_TAGS.has(parent.tagName) || parent.closest('[data-no-i18n]')) return;
+
+  const raw = node.nodeValue ?? '';
+  const trimmed = raw.trim();
+  if (!trimmed) return;
+
+  const translated = lookup(trimmed, lang);
+  if (!translated || translated === trimmed) return;
+
+  // Если React заменил текст другим русским значением — запоминаем новый оригинал.
+  const last = nodeLastTranslated.get(node);
+  if (!nodeOriginals.has(node) || (last !== undefined && raw !== last)) {
+    nodeOriginals.set(node, raw);
+  }
+  translatedNodes.add(node);
+  const nextRaw = raw.replace(trimmed, translated);
+  nodeLastTranslated.set(node, nextRaw);
+  node.nodeValue = nextRaw;
+}
+
+function translateElement(el: Element, lang: Language): void {
+  if (el.closest('[data-no-i18n]')) return;
+
+  for (const attr of ATTRS) {
+    const value = el.getAttribute(attr);
+    if (!value) continue;
+    const translated = lookup(value.trim(), lang);
+    if (!translated) continue;
+
+    let saved = translatedAttrs.get(el);
+    if (!saved) {
+      saved = new Map();
+      translatedAttrs.set(el, saved);
+    }
+    if (!saved.has(attr)) saved.set(attr, value);
+    el.setAttribute(attr, translated);
+  }
+}
+
+function translateTree(root: Node, lang: Language): void {
+  if (root.nodeType === Node.TEXT_NODE) {
+    translateTextNode(root as Text, lang);
+    return;
+  }
+  if (!(root instanceof Element) && root.nodeType !== Node.DOCUMENT_NODE) return;
+
+  if (root instanceof Element) translateElement(root, lang);
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let current: Node | null = walker.nextNode();
+  while (current) {
+    if (current.nodeType === Node.TEXT_NODE) translateTextNode(current as Text, lang);
+    else translateElement(current as Element, lang);
+    current = walker.nextNode();
+  }
+}
+
+function restoreAll(): void {
+  for (const node of translatedNodes) {
+    const original = nodeOriginals.get(node);
+    if (original !== undefined) node.nodeValue = original;
+  }
+  translatedNodes.clear();
+
+  for (const [el, attrs] of translatedAttrs) {
+    for (const [attr, value] of attrs) el.setAttribute(attr, value);
+  }
+  translatedAttrs.clear();
+}
+
+/** Переводит интерфейс на выбранный язык и следит за новыми элементами. */
+export function useDomTranslation(language: Language): void {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+
+    restoreAll();
+    if (language === 'ru') return;
+
+    let applying = false;
+    const apply = (root: Node) => {
+      applying = true;
+      translateTree(root, language);
+      applying = false;
+    };
+
+    apply(document.body);
+
+    const observer = new MutationObserver((mutations) => {
+      if (applying) return;
+      for (const mutation of mutations) {
+        if (mutation.type === 'characterData' && mutation.target.nodeType === Node.TEXT_NODE) {
+          translateTextNode(mutation.target as Text, language);
+        } else if (mutation.type === 'childList') {
+          for (const node of Array.from(mutation.addedNodes)) apply(node);
+        }
+      }
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      restoreAll();
+    };
+  }, [language]);
+}

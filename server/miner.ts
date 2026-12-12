@@ -29,6 +29,7 @@ import { WatchService } from './watch';
 import type { WatchTarget } from './watch';
 import { emitEvent, log } from './bus';
 import { streamerWithPoints, millify } from './format';
+import { t, normalizeLanguage, type Language } from './i18n';
 
 interface MinerDeps {
   store: ConfigStore;
@@ -109,11 +110,17 @@ export class AccountRuntime {
       accountId: account.id,
       username: account.username,
       autoClaim: this.claimDropsEnabled(),
+      getLanguage: () => this.lang,
     });
   }
 
   get accountId(): string {
     return this.account.id;
+  }
+
+  /** Текущий язык уведомлений (меняется на лету из config.json). */
+  private get lang(): Language {
+    return normalizeLanguage(this.config.minerSettings?.language);
   }
 
   /** Диагностика планировщика просмотра: приоритет, очередь, дропсы, цели. */
@@ -339,7 +346,7 @@ export class AccountRuntime {
     if (now - (this.mentionCooldown.get(key) ?? 0) < 60_000) return;
     this.mentionCooldown.set(key, now);
 
-    log('info', `💬 Упоминание · ${channel}: ${user}: ${text}`.slice(0, 300), {
+    log('info', t(this.lang, 'log.mention', { channel, user, text }).slice(0, 300), {
       category: 'SYSTEM',
       accountId: this.account.id,
       channelLogin: channel,
@@ -697,13 +704,13 @@ export class AccountRuntime {
 
     try {
       await this.gql.joinRaid(raid.raidId);
-      log('success', `⚔️ Вступил в рейд: ${sourceLogin} → ${raid.targetLogin}`, {
+      log('success', t(this.lang, 'log.raidJoin', { from: sourceLogin, to: raid.targetLogin }), {
         category: 'SYSTEM',
         accountId: this.account.id,
         streamer: raid.targetLogin,
       });
     } catch (err) {
-      log('info', `⚔️ Рейд ${sourceLogin} → ${raid.targetLogin} не принят (${(err as Error).message})`, {
+      log('info', t(this.lang, 'log.raidFail', { from: sourceLogin, to: raid.targetLogin, reason: (err as Error).message }), {
         category: 'SYSTEM',
         accountId: this.account.id,
       });
@@ -852,7 +859,7 @@ export class AccountRuntime {
     });
 
     if (kind === 'event-created') {
-      log('info', `🎲 Предикшн открыт · ${channelLogin}: «${event.title}» (окно ${event.windowSeconds} с)`, {
+      log('info', t(this.lang, 'log.predictionOpen', { channel: channelLogin, title: event.title, seconds: event.windowSeconds }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -862,7 +869,7 @@ export class AccountRuntime {
     }
 
     if (kind === 'event-updated' && event.status === 'LOCKED') {
-      log('info', `🔒 Ставки закрыты · ${channelLogin}: «${event.title}»`, {
+      log('info', t(this.lang, 'log.predictionLocked', { channel: channelLogin, title: event.title }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -947,7 +954,10 @@ export class AccountRuntime {
     if (betAt - Date.now() < 3000) {
       log(
         'info',
-        `[${this.account.username}] поздно для ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ${channelLogin}`,
+        t(this.lang, 'log.betLate', {
+          seconds: Math.max(0, Math.round((betAt - Date.now()) / 1000)),
+          channel: channelLogin,
+        }),
         { category: 'BET', accountId: this.account.id, channelLogin, betEvent: 'BET_FAILED' },
       );
       return;
@@ -967,7 +977,7 @@ export class AccountRuntime {
     // даже если исход выбирает ИИ.
     const strategy = computeStrategyBet(outcomes, bet, balance);
     if (strategy.skip) {
-      log('info', `🤖 Пропуск ставки · ${channelLogin}: ${strategy.reason}`, {
+      log('info', t(this.lang, 'log.betSkip', { channel: channelLogin, reason: strategy.reason }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1004,7 +1014,7 @@ export class AccountRuntime {
       // --- Проход 1: чат с открытия предикшна до T-25с ---
       await waitUntil(Math.max(Date.now(), betAt - 25_000));
       if (Date.now() >= betAt - 2500) {
-        log('info', `[${this.account.username}] окно закрылось до анализа · ${channelLogin}`, {
+        log('info', t(this.lang, 'log.betAnalysisClosed', { channel: channelLogin }), {
           category: 'BET',
           accountId: this.account.id,
           channelLogin,
@@ -1094,7 +1104,7 @@ export class AccountRuntime {
     const amount = stakeFor(bet, balance, outcome.topPoints ?? 0);
 
     if (amount < MIN_TWITCH_BET) {
-      log('info', `[${this.account.username}] сумма ${amount} ниже минимума Twitch · пропуск`, {
+      log('info', t(this.lang, 'log.betBelowMin', { amount }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1105,7 +1115,7 @@ export class AccountRuntime {
 
     await waitUntil(betAt - 800);
     if (Date.now() > deadline - 800) {
-      log('info', `[${this.account.username}] окно закрылось до отправки ставки · пропуск`, {
+      log('info', t(this.lang, 'log.betWindowClosed'), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1118,7 +1128,7 @@ export class AccountRuntime {
     try {
       predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
     } catch (err) {
-      log('error', `⚠️ Ставка не прошла · ${channelLogin}: ${(err as Error).message}`, {
+      log('error', t(this.lang, 'log.betFailed', { channel: channelLogin, reason: (err as Error).message }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1143,7 +1153,13 @@ export class AccountRuntime {
       model: decision.model,
     });
 
-    log('success', `🎯 Ставка ${amount} на «${outcome.title}» (${odds.toFixed(2)}x) · ${channelLogin} · ${decision.reason}`, {
+    log('success', t(this.lang, 'log.betPlaced', {
+      amount,
+      outcome: outcome.title,
+      odds: odds.toFixed(2),
+      channel: channelLogin,
+      reason: decision.reason,
+    }), {
       category: 'BET',
       accountId: this.account.id,
       channelLogin,

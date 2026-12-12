@@ -22,7 +22,11 @@ export interface TelegramBotOptions {
   handlers: BotHandlers;
   /** Фильтр событий: какие типы отправлять (читается из config.json). */
   isEventEnabled?: (event: any) => Promise<boolean>;
+  /** Текущий язык (config.json → minerSettings.language). */
+  getLanguage?: () => Language;
 }
+
+import { t, normalizeLanguage, type Language } from '../i18n';
 
 interface TelegramUpdate {
   update_id: number;
@@ -83,13 +87,18 @@ export class TelegramBot {
 
   // ---------------------------------------------------------------- настройка
 
+  private lang(): Language {
+    return normalizeLanguage(this.options.getLanguage?.() ?? 'ru');
+  }
+
   private async setup(): Promise<void> {
     try {
+      const lang = this.lang();
       await this.call('setMyCommands', {
         commands: [
-          { command: 'panel', description: 'Открыть панель' },
-          { command: 'pause', description: 'Остановить фарм' },
-          { command: 'resume', description: 'Запустить фарм' },
+          { command: 'panel', description: t(lang, 'bot.panel') },
+          { command: 'pause', description: t(lang, 'bot.pause') },
+          { command: 'resume', description: t(lang, 'bot.resume') },
         ],
       });
 
@@ -97,7 +106,7 @@ export class TelegramBot {
         await this.call('setChatMenuButton', {
           menu_button: JSON.stringify({
             type: 'web_app',
-            text: 'Панель',
+            text: t(lang, 'bot.menu'),
             web_app: { url: this.options.miniAppUrl },
           }),
         });
@@ -105,6 +114,12 @@ export class TelegramBot {
     } catch (err) {
       console.warn(`[telegram] setup: ${(err as Error).message}`);
     }
+  }
+
+  /** Перечитать язык и обновить команды/кнопку без перезапуска процесса. */
+  async refreshCommands(): Promise<void> {
+    if (!this.enabled) return;
+    await this.setup();
   }
 
   // ---------------------------------------------------------------- polling
@@ -142,7 +157,7 @@ export class TelegramBot {
     const allowed = this.options.allowedIds ?? [];
 
     if (allowed.length > 0 && (!userId || !allowed.includes(userId))) {
-      await this.send(chatId, '⛔ Нет доступа');
+      await this.send(chatId, t(this.lang(), 'bot.denied'));
       return;
     }
 
@@ -152,22 +167,22 @@ export class TelegramBot {
       case '/start':
         await this.send(
           chatId,
-          '<b>Twitch Miner</b>\n\nПанель — кнопка ниже.\n/pause — стоп\n/resume — старт',
+          `<b>Twitch Miner</b>\n\n${t(this.lang(), 'bot.start')}`,
           this.panelKeyboard(),
         );
         return;
       case '/panel':
         if (!this.options.miniAppUrl) {
-          await this.send(chatId, 'Mini App не настроен: задайте MINIAPP_URL (HTTPS)');
+          await this.send(chatId, t(this.lang(), 'bot.miniappMissing'));
           return;
         }
-        await this.send(chatId, 'Открыть панель:', this.panelKeyboard());
+        await this.send(chatId, `${t(this.lang(), 'bot.panel')}:`, this.panelKeyboard());
         return;
       case '/pause':
-        await this.send(chatId, this.options.handlers.pause ? await this.options.handlers.pause() : 'Не поддерживается');
+        await this.send(chatId, this.options.handlers.pause ? await this.options.handlers.pause() : t(this.lang(), 'bot.notSupported'));
         return;
       case '/resume':
-        await this.send(chatId, this.options.handlers.resume ? await this.options.handlers.resume() : 'Не поддерживается');
+        await this.send(chatId, this.options.handlers.resume ? await this.options.handlers.resume() : t(this.lang(), 'bot.notSupported'));
         return;
       default:
         // Логи идут сами; на прочие команды не отвечаем, чтобы не засорять чат.
@@ -178,7 +193,7 @@ export class TelegramBot {
   private panelKeyboard(): unknown | undefined {
     if (!this.options.miniAppUrl) return undefined;
     return {
-      inline_keyboard: [[{ text: '📊 Открыть панель', web_app: { url: this.options.miniAppUrl } }]],
+      inline_keyboard: [[{ text: `📊 ${t(this.lang(), 'bot.panel')}`, web_app: { url: this.options.miniAppUrl } }]],
     };
   }
 

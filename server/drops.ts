@@ -12,6 +12,7 @@
 
 import type { TwitchGql, ChannelCampaignProgress } from './twitch/gql';
 import { emitEvent, log } from './bus';
+import { t, normalizeLanguage, type Language } from './i18n';
 
 export interface DropProgress {
   campaignId: string;
@@ -33,6 +34,8 @@ export interface DropsTrackerOptions {
   accountId: string;
   username: string;
   autoClaim: boolean;
+  /** Текущий язык уведомлений. */
+  getLanguage?: () => Language;
 }
 
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
@@ -187,6 +190,10 @@ export class DropsTracker {
     return result;
   }
 
+  private lang(): Language {
+    return normalizeLanguage(this.options.getLanguage?.() ?? 'ru');
+  }
+
   private logProgress(progress: DropProgress): void {
     if (progress.isClaimed) return;
 
@@ -244,20 +251,30 @@ export class DropsTracker {
     const meta = { category: 'DROP' as const, accountId: this.options.accountId };
 
     if (state === 'success') {
-      log('success', `📦 Claim ${this.describe(progress)}`, { ...meta, streamer: progress.name });
+      log('success', t(this.lang(), 'log.dropClaim', {
+        name: progress.name,
+        benefit: progress.benefit,
+        watched: progress.watchedMinutes,
+        required: progress.requiredMinutes,
+        percent: progress.percent,
+      }), { ...meta, streamer: progress.name });
       return;
     }
 
     if (state === 'not-connected') {
       log(
         'warn',
-        `📦 ${progress.name} (${progress.benefit}): Twitch принял награду, но игровой аккаунт не привязан — в игру она не придёт. Привяжите аккаунт, повтор произойдёт автоматически.`,
+        t(this.lang(), 'log.dropNotConnected', { name: progress.name, benefit: progress.benefit }),
         meta,
       );
       return;
     }
 
-    log('warn', `⚠️ Дроп ${progress.name} (${progress.benefit}) не выдан: ${detail || 'Twitch отказал'}`, meta);
+    log('warn', t(this.lang(), 'log.dropFailed', {
+      name: progress.name,
+      benefit: progress.benefit,
+      reason: detail || 'Twitch',
+    }), meta);
   }
 
   private describe(progress: DropProgress): string {
