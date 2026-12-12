@@ -746,7 +746,15 @@ export class AccountRuntime {
       if (!this.resultLogged.has(predictionBet.id)) {
         this.resultLogged.add(predictionBet.id);
         // points-earned приходит только при выигрыше/возврате, баланс здесь самый свежий.
-        this.logPredictionResult({ ...predictionBet, status: 'won' }, earned.balance, earned.points);
+        const status =
+          predictionBet.status === 'refunded' || predictionBet.status === 'canceled'
+            ? predictionBet.status
+            : 'won';
+        this.logPredictionResult(
+          { ...predictionBet, status },
+          earned.balance,
+          status === 'won' ? earned.points : 0,
+        );
       }
     } else {
       log('info', `🚀 +${earned.points} → ${streamerWithPoints(login, earned.balance)} - Reason: ${reason}.`, {
