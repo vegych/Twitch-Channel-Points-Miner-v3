@@ -59,6 +59,10 @@ export class AccountRuntime {
   private online = new Map<string, boolean>();
   private claimedChests = new Set<string>();
   private handledEvents = new Set<string>();
+  /** Предикшны, которые Twitch уже закрыл: отменяем отложенную ставку. */
+  private closedEvents = new Set<string>();
+  /** Какие предикшны уже видели: защита от повторного event-created после реконнекта. */
+  private seenEvents = new Set<string>();
   private lastDropsAt = 0;
   private stopped = false;
   private startPromise: Promise<void> | null = null;
@@ -849,6 +853,17 @@ export class AccountRuntime {
     const channel = this.tracked.get(event.channelId);
     const channelLogin = channel?.login ?? event.channelId;
 
+    // Стример может закрыть предикшн раньше объявленного окна.
+    // Запоминаем это, чтобы не отправить ставку в уже неактивное событие.
+    // Повторный event-created после реконнекта НЕ должен «открывать» событие заново.
+    if (kind === 'event-created' && !this.seenEvents.has(event.id)) {
+      this.seenEvents.add(event.id);
+      this.closedEvents.delete(event.id);
+    }
+    if (event.status === 'LOCKED' || event.status === 'RESOLVED' || event.status === 'CANCELED') {
+      this.closedEvents.add(event.id);
+    }
+
     emitEvent({
       type: 'prediction',
       at: event.createdAt ?? new Date().toISOString(),
@@ -859,7 +874,7 @@ export class AccountRuntime {
     });
 
     if (kind === 'event-created') {
-      log('info', t(this.lang, 'log.predictionOpen', { channel: channelLogin, title: event.title, seconds: event.windowSeconds }), {
+      log('info', t(this.lang, 'log.predictionOpen', { channel: channelLogin, title: event.title, seconds: event.windowSeconds }) + ` · event=${event.id}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -869,7 +884,7 @@ export class AccountRuntime {
     }
 
     if (kind === 'event-updated' && event.status === 'LOCKED') {
-      log('info', t(this.lang, 'log.predictionLocked', { channel: channelLogin, title: event.title }), {
+      log('info', t(this.lang, 'log.predictionLocked', { channel: channelLogin, title: event.title }) + ` · event=${event.id}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1093,10 +1108,15 @@ export class AccountRuntime {
           });
         }
       } else {
-        log('warn', `[${this.account.username}] ИИ не ответил · берём стратегию «${event.title}»`, {
-          category: 'BET',
-          accountId: this.account.id,
-        });
+        const failure = this.deps.advisor.lastFailure;
+        log(
+          'warn',
+          `[${this.account.username}] ИИ не ответил${failure ? ` (${failure.slice(0, 160)})` : ''} · берём стратегию «${event.title}»`,
+          {
+            category: 'BET',
+            accountId: this.account.id,
+          },
+        );
       }
     }
 
@@ -1119,6 +1139,16 @@ export class AccountRuntime {
       };
     }
 
+    // Если предикшн закрылся, пока ИИ думал, ставку уже не ставим.
+    if (this.closedEvents.has(event.id)) {
+      log('info', `[${this.account.username}] предикшн закрылся до ставки · ${channelLogin}`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      return;
+    }
+
     const index = event.outcomes.findIndex((outcome) => outcome.id === decision?.outcomeId);
     if (index === -1) return;
 
@@ -1136,8 +1166,10 @@ export class AccountRuntime {
       return;
     }
 
-    await waitUntil(betAt - 800);
-    if (Date.now() > deadline - 800) {
+    // Ждём выбранный момент, но просыпаемся, если Twitch уже закрыл
+    // предикшн (стример вправе закрыть его раньше конца окна).
+    const stillActive = await this.waitForActiveEvent(event.id, betAt - 800);
+    if (!stillActive || Date.now() > deadline - 800 || this.closedEvents.has(event.id)) {
       log('info', t(this.lang, 'log.betWindowClosed'), {
         category: 'BET',
         accountId: this.account.id,
@@ -1151,9 +1183,22 @@ export class AccountRuntime {
     try {
       predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
     } catch (err) {
+      const message = (err as Error).message;
+      // EVENT_NOT_ACTIVE — гонка: событие закрылось между проверкой и мутацией.
+      // Это не сбой бота и не повод слать тревогу в Telegram.
+      const closed = /EVENT_NOT_ACTIVE|NOT_ACTIVE|NOT_FOUND/i.test(message);
+      if (closed) {
+        log('info', `[${this.account.username}] предикшн закрылся до ставки · ${channelLogin}`, {
+          category: 'BET',
+          accountId: this.account.id,
+          channelLogin,
+        });
+        return;
+      }
+
       log('error', t(this.lang, 'log.betFailed', {
         channel: channelLogin,
-        reason: `${(err as Error).message} · event=${event.id} · outcome=${outcome.title} · ${amount} pts`,
+        reason: `${message} · event=${event.id} · outcome=${outcome.title} · ${amount} pts`,
       }), {
         category: 'BET',
         accountId: this.account.id,
@@ -1197,6 +1242,19 @@ export class AccountRuntime {
       channelLogin,
       bet: { ...record, predictionId },
     });
+  }
+
+  /**
+   * Ждём до момента ставки, но прерываемся сразу, как только Twitch
+   * сообщил, что предикшн закрыт (LOCKED/RESOLVED/CANCELED).
+   * Возвращает false, если ставить уже нельзя.
+   */
+  private async waitForActiveEvent(eventId: string, until: number): Promise<boolean> {
+    while (Date.now() < until) {
+      if (this.closedEvents.has(eventId)) return false;
+      await sleep(Math.min(250, Math.max(0, until - Date.now())));
+    }
+    return !this.closedEvents.has(eventId);
   }
 
   /**

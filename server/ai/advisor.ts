@@ -75,6 +75,12 @@ export class AiAdvisor {
   private readonly gemini: GoogleGenAI | null;
   private readonly cache = new Map<string, PredictionAdvice>();
   private activeModel: string | null = null;
+  /** Последняя причина отказа модели — для лога «ИИ не ответил». */
+  private lastError: string | null = null;
+
+  get lastFailure(): string | null {
+    return this.lastError;
+  }
 
   constructor(private readonly options: AdvisorOptions = {}) {
     const key = options.geminiApiKey ?? process.env.GEMINI_API_KEY;
@@ -124,8 +130,10 @@ export class AiAdvisor {
       }
 
       if (cacheKey) this.cache.set(cacheKey, advice);
+      this.lastError = null;
       return advice;
     } catch (err) {
+      this.lastError = (err as Error).message;
       console.warn(`[AI] советник недоступен: ${(err as Error).message}`);
       return null;
     }
@@ -214,6 +222,9 @@ export class AiAdvisor {
 export class NullAdvisor {
   get enabled() {
     return false;
+  }
+  get lastFailure(): string | null {
+    return null;
   }
   async advise(): Promise<PredictionAdvice | null> {
     return null;
