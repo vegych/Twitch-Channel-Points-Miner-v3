@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import QRCode from "qrcode";
-import { generateTotp, verifyTotp, getOtpauthUri, generateBase32Secret, getTotpSecondsRemaining } from "../utils/totp";
+import { verifyTotp, getOtpauthUri, generateBase32Secret } from "../utils/totp";
 import { LANGUAGES, normalizeLanguage, useDomTranslation, type Language } from "../i18n";
 import {
   LayoutDashboard,
@@ -486,9 +486,6 @@ export const WebPanelSimulator: React.FC = () => {
   });
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [isVerifying2FA, setIsVerifying2FA] = useState<boolean>(false);
-  /** Живой 6-значный код и остаток окна — видно, что код меняется каждые 30 с. */
-  const [liveTotpCode, setLiveTotpCode] = useState<string>("");
-  const [liveTotpSeconds, setLiveTotpSeconds] = useState<number>(30);
 
   // Initial Password & 2FA Setup State
   const [setupPassword, setSetupPassword] = useState<string>("");
@@ -536,26 +533,8 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [totpSecret]);
 
-  // Живой код: каждые 30 секунд он обязан меняться (RFC 6238).
-  useEffect(() => {
-    let active = true;
-    const update = async () => {
-      try {
-        const code = await generateTotp(totpSecret);
-        if (!active) return;
-        setLiveTotpCode(code);
-        setLiveTotpSeconds(getTotpSecondsRemaining());
-      } catch {
-        if (active) setLiveTotpCode("");
-      }
-    };
-    void update();
-    const timer = setInterval(update, 1000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [totpSecret]);
+  // Живой 6-значный код в панели не показываем: он должен быть только
+  // в приложении-аутентификаторе. Панель лишь проверяет введённый код.
 
   /** Новый случайный секрет: QR и все будущие коды становятся другими. */
   const handleRegenerateTotp = () => {
@@ -3269,11 +3248,6 @@ twitch_miner.mine(
                           <RotateCcw className="w-3.5 h-3.5 text-purple-300" />
                         </button>
                       </div>
-                      <p className="text-[11px] text-slate-400 font-mono">
-                        Текущий код:{" "}
-                        <strong className="text-emerald-300 tracking-widest">{liveTotpCode || "------"}</strong>
-                        {" · "}обновится через {liveTotpSeconds} с
-                      </p>
                     </div>
                   </div>
 
@@ -6733,11 +6707,6 @@ app.listen(PORT, () => {
                                     <span>Новый ключ</span>
                                   </button>
                                 </div>
-                                <p className="text-[11px] text-slate-400 font-mono pt-1">
-                                  Текущий код:{" "}
-                                  <strong className="text-emerald-300 tracking-widest">{liveTotpCode || "------"}</strong>
-                                  {" · "}обновится через {liveTotpSeconds} с
-                                </p>
                               </div>
                             </div>
                           </div>
