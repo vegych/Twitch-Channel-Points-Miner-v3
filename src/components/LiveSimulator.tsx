@@ -21,7 +21,7 @@ export const LiveSimulator: React.FC = () => {
   const [isCustom, setIsCustom] = useState<boolean>(false);
 
   // Custom scenario state
-  const [customStreamer, setCustomStreamer] = useState("s1mple");
+  const [customStreamer, setCustomStreamer] = useState("streamer_demo");
   const [customGame, setCustomGame] = useState("Counter-Strike 2");
   const [customTitle, setCustomTitle] = useState("Выиграет ли следующий раунд 1v2?");
   const [customContext, setCustomContext] = useState("Счет 11:12, экономический раунд у соперников, у стримера хорошее настроение.");

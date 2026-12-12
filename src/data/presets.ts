@@ -3,7 +3,7 @@ import { PredictionPreset } from "../types";
 export const PRESET_PREDICTIONS: PredictionPreset[] = [
   {
     id: "cs2-clutch",
-    streamer: "m0NESY / s1mple",
+    streamer: "streamer_demo / streamer_demo_2",
     game: "Counter-Strike 2",
     title: "Выиграет ли клатч 1v3 на матчпоинте (12:11)?",
     context: "Матчпоинт на Mirage. Стример остался один против троих спецназовцев, у него AWP и Desert Eagle, бомба уронена на пленте A. Чат уверен в чуде и массово ставит на победу.",

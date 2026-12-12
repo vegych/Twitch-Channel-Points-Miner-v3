@@ -264,7 +264,7 @@ twitch_miner = TwitchChannelPointsMiner(
 twitch_miner.mine(
     [
         Streamer(
-            "s1mple",
+            "streamer_demo",
             settings=Settings(
                 chat=ChatPresence.ONLINE,
                 # Включаем модуль ставок с пользовательским хуком
