@@ -64,7 +64,7 @@ export const DEFAULT_STREAMER_SETTINGS: StreamerSettings = {
     minimumPoints: 0,
     stealthMode: true,
     delayMode: 'FROM_END',
-    delay: 6,
+    delay: 10,
     delayPercent: 40,
     filter: null,
   },
