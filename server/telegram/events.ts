@@ -13,6 +13,8 @@ export function classifyTelegramEvent(event: any): string | null {
   const level = String(event?.level ?? 'info').toLowerCase();
 
   if (event?.mention) return 'CHAT_MENTION';
+  // Новые события ставок помечаются явно — надёжнее, чем разбор текста.
+  if (event?.betEvent) return String(event.betEvent);
 
   switch (reason) {
     case 'WATCH':
@@ -32,14 +34,24 @@ export function classifyTelegramEvent(event: any): string | null {
   }
 
   if (category === 'BET') {
-    // Новый формат TCPM: 📊 EventPrediction: … - Result: WIN/LOSE, Gained: …
+    // Новый формат TCPM: 📊 EventPrediction: … - Result: WIN/LOSE/REFUND, Gained: …
     if (/Result:\s*WIN/i.test(message)) return 'BET_WIN';
     if (/Result:\s*LOSE/i.test(message)) return 'BET_LOSE';
+    if (/Result:\s*REFUND/i.test(message)) return 'BET_REFUND';
+    if (
+      message.includes('Ставка не прошла') ||
+      message.includes('ниже минимума') ||
+      message.includes('поздно для ставки') ||
+      message.includes('окно закрылось')
+    ) {
+      return 'BET_FAILED';
+    }
+    if (message.includes('🎯 Ставка ')) return 'BET_START';
+    if (message.includes('Пропуск ставки') || message.includes('ИИ: SKIP')) return 'BET_FILTERS';
     if (message.includes('Предикшн открыт')) return 'PREDICTION_START';
     if (message.includes('Ставка выиграла')) return 'BET_WIN';
     if (message.includes('Ставка проиграла')) return 'BET_LOSE';
     if (message.includes('Ставки закрыты')) return 'PREDICTION_START';
-    if (message.includes('Ставка ')) return 'PREDICTION_START';
     return null;
   }
 

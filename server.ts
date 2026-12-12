@@ -654,6 +654,36 @@ app.post('/api/twitch/bet', async (req: Request, res: Response) => {
 
     const gql = await registry.client(String(accountId));
     const predictionId = await gql.makePrediction(event.id, String(outcomeId), stake);
+
+    // Ручная ставка тоже попадает в bets.json — иначе результат не к чему привязать
+    // и в лог уйдёт обезличенный «Reason: PREDICTION» вместо EventPrediction.
+    const outcomeIndex = event.outcomes.findIndex((o) => o.id === String(outcomeId));
+    if (outcomeIndex >= 0) {
+      const config = await store.read();
+      const account = (config.accounts ?? []).find((a) => a.id === String(accountId));
+      const login =
+        (account?.streamers ?? []).find((s: any) => String(s.userId) === event.channelId)?.name ??
+        event.channelId;
+      const outcome = event.outcomes[outcomeIndex];
+
+      await bets.add({
+        accountId: String(accountId),
+        channelLogin: String(login),
+        eventId: event.id,
+        eventTitle: event.title,
+        outcomeId: outcome.id,
+        outcomeTitle: outcome.title,
+        outcomeIndex: outcomeIndex + 1,
+        outcomeColor: outcome.color ?? null,
+        points: stake,
+        odds: oddsFor(event.outcomes, outcomeIndex) ?? 0,
+        probability: 0,
+        confidence: 0,
+        reason: 'manual',
+        model: 'manual',
+      });
+    }
+
     res.json({ success: true, predictionId, message: `Ставка ${stake} принята` });
   } catch (err) {
     fail(res, 500, `Ставка не прошла: ${errorMessage(err)}`);

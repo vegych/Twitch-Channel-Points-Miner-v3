@@ -913,6 +913,7 @@ export class AccountRuntime {
       accountId: this.account.id,
       channelLogin: bet.channelLogin,
       delta: gain,
+      betEvent: result === 'WIN' ? 'BET_WIN' : result === 'LOSE' ? 'BET_LOSE' : 'BET_REFUND',
     });
   }
 
@@ -947,7 +948,7 @@ export class AccountRuntime {
       log(
         'info',
         `[${this.account.username}] поздно для ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ${channelLogin}`,
-        { category: 'BET', accountId: this.account.id },
+        { category: 'BET', accountId: this.account.id, channelLogin, betEvent: 'BET_FAILED' },
       );
       return;
     }
@@ -970,6 +971,7 @@ export class AccountRuntime {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
+        betEvent: 'BET_FILTERS',
       });
       emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, skipped: true, reason: strategy.reason });
       return;
@@ -1005,6 +1007,8 @@ export class AccountRuntime {
         log('info', `[${this.account.username}] окно закрылось до анализа · ${channelLogin}`, {
           category: 'BET',
           accountId: this.account.id,
+          channelLogin,
+          betEvent: 'BET_FAILED',
         });
         return;
       }
@@ -1058,6 +1062,7 @@ export class AccountRuntime {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
+            betEvent: 'BET_FILTERS',
           });
           emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, advice: finalAdvice, skipped: true });
           return;
@@ -1092,6 +1097,8 @@ export class AccountRuntime {
       log('info', `[${this.account.username}] сумма ${amount} ниже минимума Twitch · пропуск`, {
         category: 'BET',
         accountId: this.account.id,
+        channelLogin,
+        betEvent: 'BET_FAILED',
       });
       return;
     }
@@ -1101,11 +1108,24 @@ export class AccountRuntime {
       log('info', `[${this.account.username}] окно закрылось до отправки ставки · пропуск`, {
         category: 'BET',
         accountId: this.account.id,
+        channelLogin,
+        betEvent: 'BET_FAILED',
       });
       return;
     }
 
-    const predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
+    let predictionId: string;
+    try {
+      predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
+    } catch (err) {
+      log('error', `⚠️ Ставка не прошла · ${channelLogin}: ${(err as Error).message}`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+        betEvent: 'BET_FAILED',
+      });
+      return;
+    }
     const record = await this.deps.bets.add({
       accountId: this.account.id,
       channelLogin,
@@ -1127,6 +1147,7 @@ export class AccountRuntime {
       category: 'BET',
       accountId: this.account.id,
       channelLogin,
+      betEvent: 'BET_START',
     });
     emitEvent({
       type: 'bet',
