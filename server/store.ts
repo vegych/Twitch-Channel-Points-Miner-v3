@@ -189,6 +189,20 @@ export class ConfigStore {
       }
     }
 
+    // Прогресс дропсов — отображение, а не настройка. Не храним его в config.json:
+    // иначе после получения награды в таблице остаётся старая строка.
+    if (Array.isArray(next.accounts)) {
+      next.accounts = next.accounts.map((account) => ({
+        ...account,
+        streamers: (account.streamers ?? []).map((streamer) => {
+          const rest = { ...(streamer as Record<string, any>) };
+          delete rest.dropsProgress;
+          delete rest.dropDetails;
+          return rest;
+        }),
+      }));
+    }
+
     this.cache = next;
     await this.persist(next);
     return next;

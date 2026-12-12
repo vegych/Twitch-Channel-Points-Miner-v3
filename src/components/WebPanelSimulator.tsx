@@ -2630,9 +2630,11 @@ export const WebPanelSimulator: React.FC = () => {
     };
 
     const applyDrops = (payload: any) => {
-      if (!payload?.accountId || !Array.isArray(payload.drops) || payload.drops.length === 0) return;
+      if (!payload?.accountId || !Array.isArray(payload.drops)) return;
 
       // Берём самый продвинутый неполученный дроп по каждому каналу.
+      // Полученные (isClaimed) сюда не попадают — иначе в таблице навсегда
+      // остаётся старая строка «120/120 (100%)» после забора награды.
       const byChannel = new Map<string, any>();
       for (const drop of payload.drops) {
         if (!drop || drop.isClaimed) continue;
@@ -2643,7 +2645,6 @@ export const WebPanelSimulator: React.FC = () => {
           }
         }
       }
-      if (byChannel.size === 0) return;
 
       setAccounts((prev) =>
         prev.map((acc) => {
@@ -2652,7 +2653,11 @@ export const WebPanelSimulator: React.FC = () => {
             ...acc,
             streamers: acc.streamers.map((s) => {
               const drop = byChannel.get(s.name.toLowerCase());
-              if (!drop) return s;
+              if (!drop) {
+                // У канала больше нет активного дропа — убираем старый прогресс.
+                if (s.dropsProgress === "—" && !s.dropDetails) return s;
+                return { ...s, dropsProgress: "—", dropDetails: undefined };
+              }
               return {
                 ...s,
                 dropsProgress: `${drop.watchedMinutes}/${drop.requiredMinutes} (${drop.percent}%)`,
