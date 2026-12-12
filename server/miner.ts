@@ -928,14 +928,30 @@ export class AccountRuntime {
     if (this.handledEvents.has(event.id)) return;
     this.handledEvents.add(event.id);
 
+    // После рестарта PubSub может прислать событие повторно — не ставим второй раз.
+    if (this.deps.bets.hasEvent(this.account.id, event.id)) {
+      log('info', `[${this.account.username}] ставка на этот предикшн уже есть · ${channelLogin}`, {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      return;
+    }
+
     // Настройки каскадом: стример → аккаунт → дефолты панели.
     const settings = this.settingsFor(channelLogin);
     if (!settings.makePredictions) return;
     if (event.status !== 'ACTIVE') return;
 
-    const startedAt = event.createdAt ? Date.parse(event.createdAt) : Date.now();
+    const now = Date.now();
+    const startedAt = event.createdAt ? Date.parse(event.createdAt) : now;
+    const started = Number.isFinite(startedAt) ? startedAt : now;
     const windowMs = event.windowSeconds > 0 ? event.windowSeconds * 1000 : 60_000;
-    const deadline = (Number.isFinite(startedAt) ? startedAt : Date.now()) + windowMs;
+    // lockedAt — точное время закрытия от Twitch. Если есть, используем его,
+    // иначе считаем от createdAt + окно.
+    const lockedAt = event.lockedAt ? Date.parse(event.lockedAt) : NaN;
+    const deadline = Number.isFinite(lockedAt) ? lockedAt : started + windowMs;
+    const effectiveWindowMs = Math.max(1000, deadline - started);
     const bet = settings.bet;
 
     // Момент ставки:
@@ -946,8 +962,8 @@ export class AccountRuntime {
       bet.delayMode === 'FROM_END'
         ? deadline - Math.max(0, bet.delay) * 1000
         : bet.delayMode === 'PERCENT_REMAINING'
-          ? deadline - windowMs * Math.min(99, Math.max(1, bet.delayPercent)) / 100
-          : startedAt + Math.max(0, bet.delay) * 1000;
+          ? deadline - effectiveWindowMs * Math.min(99, Math.max(1, bet.delayPercent)) / 100
+          : started + Math.max(0, bet.delay) * 1000;
     // Всегда оставляем ~1 секунду на саму мутацию.
     const betAt = Math.min(plannedBetAt, deadline - 1200);
 
@@ -1135,7 +1151,10 @@ export class AccountRuntime {
     try {
       predictionId = await this.gql.makePrediction(event.id, outcome.id, amount);
     } catch (err) {
-      log('error', t(this.lang, 'log.betFailed', { channel: channelLogin, reason: (err as Error).message }), {
+      log('error', t(this.lang, 'log.betFailed', {
+        channel: channelLogin,
+        reason: `${(err as Error).message} · event=${event.id} · outcome=${outcome.title} · ${amount} pts`,
+      }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,

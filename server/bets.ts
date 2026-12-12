@@ -122,6 +122,11 @@ export class BetStore {
     return null;
   }
 
+  /** Есть ли уже ставка на этот предикшн (защита от дублей после рестарта). */
+  hasEvent(accountId: string, eventId: string): boolean {
+    return this.bets.some((bet) => bet.accountId === accountId && bet.eventId === eventId);
+  }
+
   stats(accountId?: string): BetStats {
     const source = accountId ? this.bets.filter((b) => b.accountId === accountId) : this.bets;
     const settled = source.filter((b) => b.status === 'won' || b.status === 'lost');

@@ -528,7 +528,15 @@ export class TwitchGql {
     });
     const payload = data?.makePrediction;
     if (payload?.error?.code) throw new GqlError(`MakePrediction: ${payload.error.code}`);
-    if (!payload?.prediction?.id) throw new GqlError('MakePrediction: Twitch не подтвердил ставку');
+    if (payload?.error) {
+      throw new GqlError(`MakePrediction: ${payload.error.message ?? JSON.stringify(payload.error)}`);
+    }
+    if (!payload?.prediction?.id) {
+      // Показываем, что именно вернул Twitch — иначе причину отказа не видно.
+      throw new GqlError(
+        `MakePrediction: Twitch не подтвердил ставку (${JSON.stringify(payload ?? data).slice(0, 400)})`,
+      );
+    }
     return payload.prediction.id;
   }
 }
