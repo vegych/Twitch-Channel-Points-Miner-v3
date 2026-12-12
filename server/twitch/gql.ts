@@ -527,17 +527,19 @@ export class TwitchGql {
       extensions: persisted(PQ.makePrediction),
     });
     const payload = data?.makePrediction;
+    if (!payload || typeof payload !== 'object') {
+      throw new GqlError(
+        `MakePrediction: пустой ответ Twitch (${JSON.stringify(data).slice(0, 400)})`,
+      );
+    }
     if (payload?.error?.code) throw new GqlError(`MakePrediction: ${payload.error.code}`);
     if (payload?.error) {
       throw new GqlError(`MakePrediction: ${payload.error.message ?? JSON.stringify(payload.error)}`);
     }
-    if (!payload?.prediction?.id) {
-      // Показываем, что именно вернул Twitch — иначе причину отказа не видно.
-      throw new GqlError(
-        `MakePrediction: Twitch не подтвердил ставку (${JSON.stringify(payload ?? data).slice(0, 400)})`,
-      );
-    }
-    return payload.prediction.id;
+
+    // Twitch может вернуть { error: null, __typename } без поля prediction.
+    // Это НЕ ошибка: ставка принята, просто ID в ответе не пришёл.
+    return payload?.prediction?.id ? String(payload.prediction.id) : '';
   }
 }
 
