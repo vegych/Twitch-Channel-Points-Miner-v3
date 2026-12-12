@@ -63,6 +63,10 @@ if [[ ! -f "$SRC/twitch-miner" || ! -d "$SRC/dist" ]]; then
 fi
 
 echo "==> Каталог: $DIR (пользователь: $RUN_USER)"
+if ! id -u "$RUN_USER" >/dev/null 2>&1; then
+  echo "==> Создаю системного пользователя $RUN_USER"
+  useradd --system --home "$DIR" --shell /usr/sbin/nologin "$RUN_USER"
+fi
 mkdir -p "$DIR"
 cp -f "$SRC/twitch-miner" "$DIR/twitch-miner"
 chmod +x "$DIR/twitch-miner"

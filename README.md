@@ -30,9 +30,10 @@ This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mini
 ## Linux quick start
 
 ```bash
+mkdir -p twitch-miner
 tar -xzf twitch-miner-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
-sudo ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
+sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
 ```
 
 What the installer does:
@@ -47,7 +48,7 @@ What the installer does:
 Useful options:
 
 ```bash
-sudo ./install.sh \
+sudo bash ./install.sh \
   --dir /opt/twitch-miner \
   --user twitch \
   --port 3000 \
@@ -84,7 +85,7 @@ systemctl stop twitch-miner
 Free `*.trycloudflare.com` URL, no account required. The address changes when the tunnel restarts, and `tunnel.sh` automatically updates `MINIAPP_URL` and restarts the panel.
 
 ```bash
-sudo ./install.sh --tunnel quick ...
+sudo bash ./install.sh --tunnel quick ...
 ```
 
 ### Named tunnel with your domain
@@ -92,7 +93,7 @@ sudo ./install.sh --tunnel quick ...
 Create a tunnel in the Cloudflare dashboard (or let the script create it), point a hostname to `http://localhost:3000`, then install with a tunnel token:
 
 ```bash
-sudo ./install.sh --tunnel named \
+sudo bash ./install.sh --tunnel named \
   --domain miner.example.com \
   --tunnel-token "eyJhIjoi..."
 ```
@@ -100,7 +101,7 @@ sudo ./install.sh --tunnel named \
 Or create the tunnel, DNS record and configuration through the API:
 
 ```bash
-sudo ./install.sh --tunnel named \
+sudo bash ./install.sh --tunnel named \
   --domain miner.example.com \
   --cf-api-token "CF_API_TOKEN" \
   --cf-account-id "ACCOUNT_ID"
@@ -113,7 +114,7 @@ The API token needs `Account → Cloudflare Tunnel → Edit`, `Zone → DNS → 
 ### No tunnel
 
 ```bash
-sudo ./install.sh --tunnel none ...
+sudo bash ./install.sh --tunnel none ...
 ```
 
 Use nginx/Caddy or your own reverse proxy with HTTPS; set `MINIAPP_URL` manually.

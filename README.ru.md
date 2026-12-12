@@ -30,9 +30,10 @@
 ## Быстрый старт на Linux
 
 ```bash
+mkdir -p twitch-miner
 tar -xzf twitch-miner-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
-sudo ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
+sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
 ```
 
 Что делает установщик:
@@ -47,7 +48,7 @@ sudo ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
 Полезные параметры:
 
 ```bash
-sudo ./install.sh \
+sudo bash ./install.sh \
   --dir /opt/twitch-miner \
   --user twitch \
   --port 3000 \
@@ -84,7 +85,7 @@ systemctl stop twitch-miner
 Бесплатный адрес `*.trycloudflare.com`, аккаунт не нужен. Адрес меняется при перезапуске туннеля, а `tunnel.sh` сам обновляет `MINIAPP_URL` и перезапускает панель.
 
 ```bash
-sudo ./install.sh --tunnel quick ...
+sudo bash ./install.sh --tunnel quick ...
 ```
 
 ### Named-туннель со своим доменом
@@ -92,7 +93,7 @@ sudo ./install.sh --tunnel quick ...
 Создайте туннель в панели Cloudflare (или дайте скрипту создать его), направьте hostname на `http://localhost:3000`, затем установите с токеном туннеля:
 
 ```bash
-sudo ./install.sh --tunnel named \
+sudo bash ./install.sh --tunnel named \
   --domain miner.example.com \
   --tunnel-token "eyJhIjoi..."
 ```
@@ -100,7 +101,7 @@ sudo ./install.sh --tunnel named \
 Либо создайте туннель, DNS-запись и конфигурацию через API:
 
 ```bash
-sudo ./install.sh --tunnel named \
+sudo bash ./install.sh --tunnel named \
   --domain miner.example.com \
   --cf-api-token "CF_API_TOKEN" \
   --cf-account-id "ACCOUNT_ID"
@@ -113,7 +114,7 @@ API-токену нужны права `Account → Cloudflare Tunnel → Edit`,
 ### Без туннеля
 
 ```bash
-sudo ./install.sh --tunnel none ...
+sudo bash ./install.sh --tunnel none ...
 ```
 
 Используйте nginx/Caddy или свой reverse proxy с HTTPS; `MINIAPP_URL` задайте вручную.
