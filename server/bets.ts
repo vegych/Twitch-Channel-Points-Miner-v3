@@ -14,6 +14,10 @@ export interface BetRecord {
   eventTitle: string;
   outcomeId: string;
   outcomeTitle: string;
+  /** Номер исхода в предикшне (1-based), как в TCPM-логе. */
+  outcomeIndex?: number;
+  /** Цвет исхода (BLUE/PINK) для формата EventPrediction. */
+  outcomeColor?: string | null;
   points: number;
   odds: number;
   probability: number;
@@ -103,6 +107,19 @@ export class BetStore {
   list(accountId?: string, limit = 100): BetRecord[] {
     const source = accountId ? this.bets.filter((b) => b.accountId === accountId) : this.bets;
     return source.slice(0, limit);
+  }
+
+  /** Последняя ставка по каналу — для привязки points-earned к результату. */
+  latestForChannel(accountId: string, login: string, withinMs = 30 * 60_000): BetRecord | null {
+    const now = Date.now();
+    const key = login.toLowerCase();
+    for (const bet of this.bets) {
+      if (bet.accountId !== accountId || bet.channelLogin.toLowerCase() !== key) continue;
+      const at = Date.parse(bet.resolvedAt ?? bet.placedAt);
+      if (!Number.isFinite(at) || now - at > withinMs) continue;
+      return bet;
+    }
+    return null;
   }
 
   stats(accountId?: string): BetStats {

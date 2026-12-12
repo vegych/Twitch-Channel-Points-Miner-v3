@@ -193,6 +193,18 @@ src/                   React panel (Mini App)
 scripts/               release builds, installer, Cloudflare helpers
 ```
 
+## Credits and borrowed ideas
+
+This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:
+
+| Project | What was borrowed |
+|---|---|
+| **Twitch Channel Points Miner v2** (`rdavydov/Twitch-Channel-Points-Miner-v2`) | Log formats (`🚀 +10 → …`, `📊 EventPrediction …`), the streamer-settings cascade, device-flow authorization, bet strategies and streamer priority ideas |
+| **TwitchDropsMiner** (`DevilXD/TwitchDropsMiner`) | Drop mining through one cached playback session per stream, HEAD requests for every HLS segment, choosing the lowest quality from the last playlist entry, scheduling by remaining minutes |
+| **TCPM forks/derivatives** (Timonade, mpforce1, zarmstrong — referenced in the UI) | Ideas for AI prediction hooks and analytics panels; only concepts are shown, not their code |
+
+Everything else — the Node.js backend, Telegram Mini App, AI advisor, scheduler and builds — is original.
+
 ## Disclaimer
 
 Automating Twitch viewing may violate the Twitch Terms of Service. Use at your own risk, preferably on an account you can afford to lose. The authors provide no warranty.

@@ -32,6 +32,9 @@ export function classifyTelegramEvent(event: any): string | null {
   }
 
   if (category === 'BET') {
+    // Новый формат TCPM: 📊 EventPrediction: … - Result: WIN/LOSE, Gained: …
+    if (/Result:\s*WIN/i.test(message)) return 'BET_WIN';
+    if (/Result:\s*LOSE/i.test(message)) return 'BET_LOSE';
     if (message.includes('Предикшн открыт')) return 'PREDICTION_START';
     if (message.includes('Ставка выиграла')) return 'BET_WIN';
     if (message.includes('Ставка проиграла')) return 'BET_LOSE';
