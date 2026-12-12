@@ -63,6 +63,9 @@ export class AccountRuntime {
   private closedEvents = new Set<string>();
   /** Какие предикшны уже видели: защита от повторного event-created после реконнекта. */
   private seenEvents = new Set<string>();
+  /** Пауза ИИ после 429/квоты: не долбим API каждый предикшн. */
+  private aiQuotaUntil = 0;
+  private aiQuotaLogged = false;
   private lastDropsAt = 0;
   private stopped = false;
   private startPromise: Promise<void> | null = null;
@@ -1033,7 +1036,22 @@ export class AccountRuntime {
     // Если до выбранного момента меньше ~28 с, анализ не успеет — решает стратегия.
     const aiHasTime = betAt - Date.now() >= 28_000;
 
-    if (this.deps.advisor.enabled && aiSettings.enabled !== false && !aiHasTime) {
+    const aiOn = this.deps.advisor.enabled && aiSettings.enabled !== false;
+    if (aiOn && Date.now() < this.aiQuotaUntil) {
+      if (!this.aiQuotaLogged) {
+        this.aiQuotaLogged = true;
+        log('warn', `🤖 ИИ на паузе после 429/квоты — работаем по стратегии · ${channelLogin}`, {
+          category: 'BET',
+          accountId: this.account.id,
+          channelLogin,
+        });
+      }
+    } else if (aiOn) {
+      this.aiQuotaLogged = false;
+    }
+    const aiReady = aiOn && Date.now() >= this.aiQuotaUntil;
+
+    if (aiReady && !aiHasTime) {
       log('warn', `🤖 Мало времени до ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ИИ пропущен · ${channelLogin}`, {
         category: 'BET',
         accountId: this.account.id,
@@ -1041,7 +1059,7 @@ export class AccountRuntime {
       });
     }
 
-    if (this.deps.advisor.enabled && aiSettings.enabled !== false && aiHasTime) {
+    if (aiReady && aiHasTime) {
       // --- Проход 1: чат с открытия предикшна до T-25с ---
       await waitUntil(Math.max(Date.now(), betAt - 25_000));
       if (Date.now() >= betAt - 2500) {
@@ -1109,14 +1127,25 @@ export class AccountRuntime {
         }
       } else {
         const failure = this.deps.advisor.lastFailure;
-        log(
-          'warn',
-          `[${this.account.username}] ИИ не ответил${failure ? ` (${failure.slice(0, 160)})` : ''} · берём стратегию «${event.title}»`,
-          {
+        if (/429|quota|exceeded/i.test(failure ?? '')) {
+          // Квота исчерпана: час не тратим запросы и не спамим одним и тем же логом.
+          this.aiQuotaUntil = Date.now() + 60 * 60_000;
+          this.aiQuotaLogged = true;
+          log('warn', `🤖 ИИ: квота исчерпана — час работаем по стратегии · «${event.title}»`, {
             category: 'BET',
             accountId: this.account.id,
-          },
-        );
+            channelLogin,
+          });
+        } else {
+          log(
+            'warn',
+            `[${this.account.username}] ИИ не ответил${failure ? ` (${failure.slice(0, 160)})` : ''} · берём стратегию «${event.title}»`,
+            {
+              category: 'BET',
+              accountId: this.account.id,
+            },
+          );
+        }
       }
     }
 

@@ -717,7 +717,7 @@ export const WebPanelSimulator: React.FC = () => {
       filterWhere: "LTE",
       filterValue: 800,
       aiSettings: {
-        enabled: true,
+        enabled: false,
         provider: "google",
         modelName: "gemini-1.5-flash",
         apiKey: "",
