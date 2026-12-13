@@ -110,7 +110,7 @@ export class BetStore {
   }
 
   /** Последняя выигравшая ставка по каналу (для points-earned). */
-  latestWonForChannel(accountId: string, login: string, withinMs = 6 * 60 * 60_000): BetRecord | null {
+  latestWonForChannel(accountId: string, login: string, withinMs = 72 * 60 * 60_000): BetRecord | null {
     const now = Date.now();
     const key = login.toLowerCase();
     let best: BetRecord | null = null;
@@ -129,7 +129,7 @@ export class BetStore {
   }
 
   /** Последняя ставка по каналу — для привязки points-earned к результату. */
-  latestForChannel(accountId: string, login: string, withinMs = 6 * 60 * 60_000): BetRecord | null {
+  latestForChannel(accountId: string, login: string, withinMs = 72 * 60 * 60_000): BetRecord | null {
     const now = Date.now();
     const key = login.toLowerCase();
     for (const bet of this.bets) {
