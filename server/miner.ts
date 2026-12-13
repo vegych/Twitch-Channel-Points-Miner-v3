@@ -760,7 +760,11 @@ export class AccountRuntime {
     });
 
     // points-earned по ставке: показываем подробную строку TCPM, а не общий WATCH-формат.
-    const predictionBet = reason === 'PREDICTION' ? this.deps.bets.latestForChannel(this.account.id, login) : null;
+    const predictionBet =
+      reason === 'PREDICTION'
+        ? (this.deps.bets.latestWonForChannel(this.account.id, login) ??
+            this.deps.bets.latestForChannel(this.account.id, login))
+        : null;
     if (predictionBet) {
       if (!this.resultLogged.has(predictionBet.id)) {
         this.resultLogged.add(predictionBet.id);
@@ -910,7 +914,11 @@ export class AccountRuntime {
       return;
     }
 
-    if (kind === 'event-resolved') {
+    if (kind === 'event-resolved' || (kind === 'event-updated' && (event.status === 'RESOLVED' || event.status === 'CANCELED'))) {
+      // Twitch может прислать финал как event-resolved, так и event-updated
+      // со статусом RESOLVED. Раньше обрабатывался только первый вариант,
+      // из-за чего ставки оставались pending.
+      if (!event.winningOutcomeId && event.status === 'RESOLVED') return;
       const resolved = await this.deps.bets.resolve(event.id, event.winningOutcomeId, event.status === 'CANCELED');
       for (const bet of resolved) {
         const balance = this.pointsByLogin.get(bet.channelLogin.toLowerCase()) ?? 0;

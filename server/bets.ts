@@ -109,8 +109,27 @@ export class BetStore {
     return source.slice(0, limit);
   }
 
+  /** Последняя выигравшая ставка по каналу (для points-earned). */
+  latestWonForChannel(accountId: string, login: string, withinMs = 6 * 60 * 60_000): BetRecord | null {
+    const now = Date.now();
+    const key = login.toLowerCase();
+    let best: BetRecord | null = null;
+    let bestAt = 0;
+
+    for (const bet of this.bets) {
+      if (bet.accountId !== accountId || bet.channelLogin.toLowerCase() !== key || bet.status !== 'won') continue;
+      const at = Date.parse(bet.resolvedAt ?? bet.placedAt);
+      if (!Number.isFinite(at) || now - at > withinMs) continue;
+      if (at > bestAt) {
+        bestAt = at;
+        best = bet;
+      }
+    }
+    return best;
+  }
+
   /** Последняя ставка по каналу — для привязки points-earned к результату. */
-  latestForChannel(accountId: string, login: string, withinMs = 30 * 60_000): BetRecord | null {
+  latestForChannel(accountId: string, login: string, withinMs = 6 * 60 * 60_000): BetRecord | null {
     const now = Date.now();
     const key = login.toLowerCase();
     for (const bet of this.bets) {
