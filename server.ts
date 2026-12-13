@@ -148,7 +148,8 @@ const telegramBot = new TelegramBot({
 if (telegramBot.enabled) {
   telegramBot.start();
   bus.on('event', (event: any) => telegramBot.notify(event));
-  log('info', `Telegram-бот запущен${process.env.TELEGRAM_CHAT_ID ? '' : ' (без chat_id: только команды)'}`);
+  // В Telegram/панель эту служебную строку не отправляем — только в journal.
+  console.log(`[telegram] бот запущен${process.env.TELEGRAM_CHAT_ID ? '' : ' (без chat_id)'}`);
 }
 
 // ---------------------------------------------------------------- авторизация

@@ -181,7 +181,7 @@ export class AccountRuntime {
     this.watchService = new WatchService(this.gql, me.id);
     this.startWatchLoop();
 
-    log('success', `[${this.account.username}] монитор запущен (user_id ${me.id})`, {
+    log('success', `${this.account.username} (user_id ${me.id}) запущен`, {
       accountId: this.account.id,
     });
     emitEvent({ type: 'state', accountId: this.account.id, state: 'running' });
