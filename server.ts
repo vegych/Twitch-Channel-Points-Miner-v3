@@ -70,6 +70,7 @@ const pointsStats = new PointsStats(path.join(ROOT, 'points.json'));
 
 // Ключ ИИ: приоритет у .env, но панель тоже умеет его хранить (aiSettings).
 const startupConfig = store.readSync();
+pointsStats.setTimezone(startupConfig.minerSettings?.timezone);
 const panelAi = readPanelAiSettings(startupConfig);
 
 // История логов восстанавливается до старта HTTP, чтобы панель сразу её увидела.
@@ -300,6 +301,7 @@ app.post('/api/config', async (req: Request, res: Response) => {
     }
 
     const updated = await store.patch(patch);
+    pointsStats.setTimezone(updated.minerSettings?.timezone);
     res.json({ success: true, message: '✅ Настройки сохранены в config.json', config: updated });
     void miner.sync().then(() => miner.refreshLiveChannels());
     // Язык мог измениться — обновляем команды и кнопку бота (только при смене языка).

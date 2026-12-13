@@ -36,8 +36,57 @@ export class PointsStats {
   private loaded = false;
   private writeTimer: NodeJS.Timeout | null = null;
   private dirty = false;
+  /** Часовой пояс для границ дня. По умолчанию Москва. */
+  private timezone = 'Europe/Moscow';
+  private dayFormatter: Intl.DateTimeFormat;
+  private timeFormatter: Intl.DateTimeFormat;
 
-  constructor(private readonly file: string) {}
+  constructor(private readonly file: string) {
+    this.dayFormatter = this.makeDayFormatter(this.timezone);
+    this.timeFormatter = this.makeTimeFormatter(this.timezone);
+  }
+
+  /** Сменить часовой пояс подсчёта «сегодня» (IANA, например Europe/Moscow). */
+  setTimezone(timezone: unknown): void {
+    const value = String(timezone ?? '').trim() || 'Europe/Moscow';
+    try {
+      this.dayFormatter = this.makeDayFormatter(value);
+      this.timeFormatter = this.makeTimeFormatter(value);
+      this.timezone = value;
+    } catch {
+      // Невалидный пояс — оставляем прежний.
+    }
+  }
+
+  private makeDayFormatter(timezone: string): Intl.DateTimeFormat {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+  }
+
+  private makeTimeFormatter(timezone: string): Intl.DateTimeFormat {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      day: '2-digit',
+      month: 'short',
+    });
+  }
+
+  /** YYYY-MM-DD в выбранном часовом поясе. */
+  private dayKey(value: string | Date): string {
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return String(value).slice(0, 10);
+
+    const parts = this.dayFormatter.formatToParts(date);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  }
 
   async load(): Promise<void> {
     if (this.loaded) return;
@@ -72,16 +121,16 @@ export class PointsStats {
     });
   }
 
-  /** Сколько заработано за сегодня (UTC, как в TCPM-графике). */
+  /** Сколько заработано за сегодня в выбранном часовом поясе. */
   today(accountId: string): { total: number; byChannel: Record<string, number>; byReason: Record<string, number> } {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = this.dayKey(new Date());
     const byChannel: Record<string, number> = {};
     const byReason: Record<string, number> = {};
     let total = 0;
 
     for (const event of this.events) {
       if (event.accountId !== accountId) continue;
-      if (event.at.slice(0, 10) !== day) continue;
+      if (this.dayKey(event.at) !== day) continue;
 
       total += event.delta;
       byChannel[event.login] = (byChannel[event.login] ?? 0) + event.delta;
@@ -97,7 +146,7 @@ export class PointsStats {
 
     for (const event of this.events) {
       if (event.accountId !== accountId) continue;
-      perDay.set(event.at.slice(0, 10), event.balance);
+      perDay.set(this.dayKey(event.at), event.balance);
     }
 
     return [...perDay.entries()]
@@ -113,9 +162,14 @@ export class PointsStats {
       .slice(-limit)
       .map((event) => {
         const at = new Date(event.at);
+        const date = new Intl.DateTimeFormat('en-GB', {
+          timeZone: this.timezone,
+          day: '2-digit',
+          month: 'short',
+        }).format(at);
         return {
-          date: at.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
-          fullTime: `${at.toLocaleTimeString('en-GB')} ${at.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`,
+          date,
+          fullTime: `${this.timeFormatter.format(at)} ${date}`,
           points: event.balance,
           event: `${event.delta > 0 ? '+' : ''}${event.delta} - ${event.reason}`,
           reason: event.reason,
@@ -130,14 +184,14 @@ export class PointsStats {
    * «получен ли сегодня» и сколько разных дней вообще был бонус.
    */
   streaks(accountId: string): Record<string, { today: boolean; days: number; lastAt: string | null }> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = this.dayKey(new Date());
     const byChannel = new Map<string, { today: boolean; days: Set<string>; lastAt: string | null }>();
 
     for (const event of this.events) {
       if (event.accountId !== accountId || event.reason !== 'WATCH_STREAK') continue;
 
       const entry = byChannel.get(event.login) ?? { today: false, days: new Set<string>(), lastAt: null };
-      const day = event.at.slice(0, 10);
+      const day = this.dayKey(event.at);
       entry.days.add(day);
       if (day === today) entry.today = true;
       if (!entry.lastAt || event.at > entry.lastAt) entry.lastAt = event.at;

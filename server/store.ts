@@ -79,6 +79,8 @@ export function defaultConfig(): PanelConfig {
       watchOrder: 'POINTS_DESC',
       /** Язык интерфейса, бота и уведомлений: ru | en | es | de | zh | fr. */
       language: 'ru',
+      /** Часовой пояс для счётчика «за сегодня» и границ дня. */
+      timezone: 'Europe/Moscow',
       streamerDefaults: {
         makePredictions: true,
         claimDrops: true,

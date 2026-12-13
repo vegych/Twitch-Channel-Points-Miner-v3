@@ -407,6 +407,8 @@ export interface MinerSettings {
   priority: ("STREAK" | "DROPS" | "ORDER")[];
   /** Язык интерфейса, бота и уведомлений. */
   language?: Language;
+  /** Часовой пояс для подсчёта «за сегодня» (IANA). */
+  timezone?: string;
   /** Порядок обычного просмотра, когда стрики и дропсы уже отработаны. */
   watchOrder?: "POINTS_DESC" | "POINTS_ASC" | "FOLLOWED_NEW" | "FOLLOWED_OLD" | "RANDOM";
   followersOrder: "ASC" | "DESC";
@@ -625,6 +627,7 @@ export const WebPanelSimulator: React.FC = () => {
     return {
       priority: ["STREAK", "DROPS", "ORDER"],
       language: "ru",
+      timezone: "Europe/Moscow",
       followersOrder: "ASC",
       claimDropsStartup: false,
       enableAnalytics: false,
@@ -777,6 +780,8 @@ export const WebPanelSimulator: React.FC = () => {
   });
   // Переводит текстовые узлы интерфейса на выбранный язык.
   useDomTranslation(language);
+  /** Перезапросить серверную статистику «за сегодня» после смены пояса. */
+  const [statsRefreshToken, setStatsRefreshToken] = useState<number>(0);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
 
   // Synchronization refs to avoid stale closures in background polling loops
@@ -1216,6 +1221,16 @@ export const WebPanelSimulator: React.FC = () => {
       localStorage.setItem("twitch_miner_language", next);
     } catch {}
     handleUpdateMinerSetting("language", next);
+  };
+
+  const handleTimezoneChange = (next: string) => {
+    const updated = { ...minerSettings, timezone: next };
+    setMinerSettings(updated);
+    void saveConfigToServer({ minerSettings: updated }).then(() => {
+      // Сервер пересчитал «сегодня» — перечитываем сводку.
+      setStatsRefreshToken((value) => value + 1);
+    });
+    notifyHotReload();
   };
 
   const handleUpdateStreamerDefault = <K extends keyof MinerSettings["streamerDefaults"]>(
@@ -2799,7 +2814,7 @@ export const WebPanelSimulator: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedAccount?.id]);
+  }, [selectedAccount?.id, statsRefreshToken]);
 
   // Раньше здесь можно было вручную вписать баланс и статус «онлайн» —
   // панель показывала цифры, которых нет на Twitch. Теперь только чтение.
@@ -4880,6 +4895,53 @@ twitch_miner.mine(
                       <option value="FOLLOWED_OLD">📜 По дате отслеживания (сначала старые)</option>
                       <option value="RANDOM">🎲 Рандомный порядок</option>
                     </select>
+                  </div>
+
+                  {/* BLOCK 1.6: TIMEZONE FOR "TODAY" */}
+                  <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+                      <Clock className="w-4 h-4 text-sky-400" />
+                      <h5 className="font-bold text-white text-sm">🌍 Часовой пояс «за сегодня»</h5>
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      По этому поясу считаются «нафармлено сегодня» и границы дня. По умолчанию —
+                      Europe/Moscow.
+                    </p>
+                    <select
+                      value={minerSettings.timezone ?? "Europe/Moscow"}
+                      onChange={(e) => handleTimezoneChange(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-sky-300 font-mono text-xs font-bold focus:border-purple-500 focus:outline-none"
+                    >
+                      {Array.from(
+                        new Set(
+                          [
+                            "Europe/Moscow",
+                            "Europe/Kyiv",
+                            "Europe/London",
+                            "Europe/Berlin",
+                            "Europe/Paris",
+                            "Asia/Almaty",
+                            "Asia/Tbilisi",
+                            "Asia/Yerevan",
+                            "Asia/Dubai",
+                            "Asia/Tokyo",
+                            "America/New_York",
+                            "America/Los_Angeles",
+                            "UTC",
+                            typeof Intl !== "undefined"
+                              ? Intl.DateTimeFormat().resolvedOptions().timeZone
+                              : "",
+                          ].filter(Boolean)
+                        )
+                      ).map((tz) => (
+                        <option key={tz} value={tz}>
+                          {tz}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[10px] text-slate-500">
+                      Счётчик сбрасывается в 00:00 по выбранному поясу.
+                    </p>
                   </div>
 
                   {/* BLOCK 2: IRC CHAT & FOLLOWERS ORDER */}

@@ -210,6 +210,12 @@ Switch the language in **Settings → language selector** (top right). The choic
 
 UI strings live in `src/i18n.ts`, server messages in `server/i18n.ts` — add a new phrase there to extend the translation.
 
+## Time zone
+
+The **“farmed today”** counter resets at 00:00 in the selected IANA time zone. Default: `Europe/Moscow`.
+
+Change it in **Settings → Priority & IRC → Time zone**. The setting is stored as `minerSettings.timezone` and applies to all accounts; it also affects day boundaries in the points history and the “streak today” flag.
+
 ## Credits and borrowed ideas
 
 This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:
