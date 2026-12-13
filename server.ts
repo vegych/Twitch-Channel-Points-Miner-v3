@@ -228,6 +228,7 @@ app.post('/api/auth/logout', (_req: Request, res: Response) => {
 app.use((req: Request, res: Response, next) => {
   if (req.path.startsWith('/api/auth/')) return next();
   if (req.path === '/api/health') return next();
+  if (req.path === '/api/internal/miniapp-url') return next();
   if (!req.path.startsWith('/api/')) return next();
 
   if (telegramUserFrom(req)) return next();
@@ -254,6 +255,19 @@ function fail(res: Response, status: number, error: string): void {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+// Локальный endpoint для туннеля: обновляет MINIAPP_URL и кнопку бота
+// без перезапуска процесса (иначе при каждом старте дублируются логи).
+app.post('/api/internal/miniapp-url', (req: Request, res: Response) => {
+  const url = String((req.body as any)?.url ?? '').trim();
+  if (!/^https:\/\//i.test(url)) {
+    fail(res, 400, 'Нужен https-адрес');
+    return;
+  }
+  process.env.MINIAPP_URL = url;
+  telegramBot.setMiniAppUrl(url);
+  res.json({ success: true, url });
+});
 
 // ---------------------------------------------------------------- config
 

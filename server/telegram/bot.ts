@@ -91,6 +91,12 @@ export class TelegramBot {
     return normalizeLanguage(this.options.getLanguage?.() ?? 'ru');
   }
 
+  /** Обновить URL Mini App без перезапуска панели (quick tunnel). */
+  setMiniAppUrl(url: string): void {
+    this.options.miniAppUrl = url;
+    void this.refreshCommands();
+  }
+
   private async setup(): Promise<void> {
     try {
       const lang = this.lang();

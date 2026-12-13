@@ -61,6 +61,8 @@ export class AccountRuntime {
   private handledEvents = new Set<string>();
   /** Предикшны, которые Twitch уже закрыл: отменяем отложенную ставку. */
   private closedEvents = new Set<string>();
+  /** Живые данные предикшнов: обновляются из event-updated (пулы, кефы). */
+  private predictions = new Map<string, PredictionEvent>();
   /** Какие предикшны уже видели: защита от повторного event-created после реконнекта. */
   private seenEvents = new Set<string>();
   /** Пауза ИИ после 429/квоты: не долбим API каждый предикшн. */
@@ -856,6 +858,16 @@ export class AccountRuntime {
     const channel = this.tracked.get(event.channelId);
     const channelLogin = channel?.login ?? event.channelId;
 
+    // Держим живой снимок: в event-updated приходят актуальные пулы,
+    // кефы и lockedAt. Без этого ставка считалась по нулям из event-created.
+    if (kind === 'event-created' || kind === 'event-updated') {
+      this.predictions.set(event.id, event);
+    }
+    if (kind === 'event-resolved' || kind === 'event-canceled') {
+      this.predictions.set(event.id, event);
+      setTimeout(() => this.predictions.delete(event.id), 10 * 60_000).unref?.();
+    }
+
     // Стример может закрыть предикшн раньше объявленного окна.
     // Запоминаем это, чтобы не отправить ставку в уже неактивное событие.
     // Повторный event-created после реконнекта НЕ должен «открывать» событие заново.
@@ -959,6 +971,9 @@ export class AccountRuntime {
     // Настройки каскадом: стример → аккаунт → дефолты панели.
     const settings = this.settingsFor(channelLogin);
     if (!settings.makePredictions) return;
+
+    // Берём самый свежий снимок события (пулы могли уже обновиться).
+    event = this.predictions.get(event.id) ?? event;
     if (event.status !== 'ACTIVE') return;
 
     const now = Date.now();
@@ -999,28 +1014,6 @@ export class AccountRuntime {
 
     const balance = (await this.pointsFor(channelLogin)) ?? 0;
 
-    const outcomes = event.outcomes.map((outcome) => ({
-      id: outcome.id,
-      title: outcome.title,
-      users: outcome.users,
-      points: outcome.points,
-      topPoints: outcome.topPoints ?? 0,
-    }));
-
-    // Фильтр (OutcomeKeys/Condition), minimum_points и лимиты проверяются всегда,
-    // даже если исход выбирает ИИ.
-    const strategy = computeStrategyBet(outcomes, bet, balance);
-    if (strategy.skip) {
-      log('info', t(this.lang, 'log.betSkip', { channel: channelLogin, reason: strategy.reason }), {
-        category: 'BET',
-        accountId: this.account.id,
-        channelLogin,
-        betEvent: 'BET_FILTERS',
-      });
-      emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, skipped: true, reason: strategy.reason });
-      return;
-    }
-
     const aiSettings = ((this.account.betSettings ?? {}) as Record<string, any>).aiSettings ?? {};
     const threshold = Number(aiSettings.confidenceThreshold ?? 60);
 
@@ -1034,6 +1027,7 @@ export class AccountRuntime {
 
     // ИИ делает два прохода и стартует за 25 с до ставки.
     // Если до выбранного момента меньше ~28 с, анализ не успеет — решает стратегия.
+    event = this.predictions.get(event.id) ?? event;
     const aiHasTime = betAt - Date.now() >= 28_000;
 
     const aiOn = this.deps.advisor.enabled && aiSettings.enabled !== false;
@@ -1062,6 +1056,7 @@ export class AccountRuntime {
     if (aiReady && aiHasTime) {
       // --- Проход 1: чат с открытия предикшна до T-25с ---
       await waitUntil(Math.max(Date.now(), betAt - 25_000));
+      event = this.predictions.get(event.id) ?? event;
       if (Date.now() >= betAt - 2500) {
         log('info', t(this.lang, 'log.betAnalysisClosed', { channel: channelLogin }), {
           category: 'BET',
@@ -1086,6 +1081,7 @@ export class AccountRuntime {
 
       // --- Проход 2: свежий чат + результат первого прохода, бюджет 8 с ---
       await waitUntil(Math.max(Date.now(), betAt - 10_000));
+      event = this.predictions.get(event.id) ?? event;
       const pass2 =
         Date.now() < betAt - 1500
           ? await this.adviseOnce(
@@ -1147,6 +1143,31 @@ export class AccountRuntime {
           );
         }
       }
+    }
+
+    // Перед финальным решением перечитываем пулы: за время анализа ИИ
+    // в event-updated пришли актуальные users/points/odds.
+    event = this.predictions.get(event.id) ?? event;
+    const outcomes = event.outcomes.map((outcome) => ({
+      id: outcome.id,
+      title: outcome.title,
+      users: outcome.users,
+      points: outcome.points,
+      topPoints: outcome.topPoints ?? 0,
+    }));
+
+    // Фильтр (OutcomeKeys/Condition), minimum_points и лимиты проверяются
+    // в момент ставки, а не по нулевому снимку event-created.
+    const strategy = computeStrategyBet(outcomes, bet, balance);
+    if (strategy.skip) {
+      log('info', t(this.lang, 'log.betSkip', { channel: channelLogin, reason: strategy.reason }), {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+        betEvent: 'BET_FILTERS',
+      });
+      emitEvent({ type: 'bet', accountId: this.account.id, channelLogin, skipped: true, reason: strategy.reason });
+      return;
     }
 
     // ИИ выключен, не ответил или его исход не найден — решает стратегия.

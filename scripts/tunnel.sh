@@ -28,7 +28,24 @@ while true; do
       else
         printf 'MINIAPP_URL=%s\n' "$URL" >> "$ENV_FILE"
       fi
-      systemctl restart "$SERVICE" || true
+
+      # Обновляем кнопку бота без перезапуска панели: иначе при каждом
+      # старте туннеля в Telegram приходят дубли «Telegram-бот запущен».
+      UPDATED=0
+      for _ in $(seq 1 30); do
+        if curl -fsS -X POST -H 'Content-Type: application/json' \
+          -d "{\"url\":\"$URL\"}" \
+          http://127.0.0.1:3000/api/internal/miniapp-url >/dev/null 2>&1; then
+          UPDATED=1
+          break
+        fi
+        sleep 1
+      done
+
+      # Панель ещё не поднялась — тогда обычный перезапуск.
+      if [ "$UPDATED" -eq 0 ]; then
+        systemctl restart "$SERVICE" || true
+      fi
       echo "$(date -Is) $URL" >> /tmp/twitch-miner-tunnel-urls.log
     fi
   fi
