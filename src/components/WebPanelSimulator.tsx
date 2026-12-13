@@ -2785,6 +2785,7 @@ export const WebPanelSimulator: React.FC = () => {
               <span className={window.location.protocol === "https:" ? "text-emerald-400 text-[10px] font-bold" : "text-amber-400 text-[10px] font-bold"}>
                 [{window.location.protocol === "https:" ? "HTTPS" : "HTTP"}]
               </span>
+              <span className="text-slate-500">v{__APP_VERSION__}</span>
             </div>
           </div>
 
