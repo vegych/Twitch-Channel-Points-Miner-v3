@@ -20,7 +20,7 @@ import { TwitchChat } from './ai/chat';
 import { AiAdvisor, NullAdvisor, PredictionAdvice } from './ai/advisor';
 import { computeStrategyBet, oddsFor, stakeFor, MIN_TWITCH_BET } from './ai/strategy';
 import { resolveStreamerSettings, orderByPriority } from './streamer-settings';
-import type { BetConfig, Priority, StreamerSettings } from './streamer-settings';
+import type { Priority, StreamerSettings } from './streamer-settings';
 import { BetStore } from './bets';
 import type { BetRecord } from './bets';
 import { PointsStats } from './points-stats';
@@ -1459,18 +1459,6 @@ export class MinerManager {
     for (const runtime of this.runtimes.values()) runtime.stop();
     this.runtimes.clear();
   }
-}
-
-function betDelayMs(bet: BetConfig, deadline: number, windowMs: number): number {
-  const delaySec = Math.max(0, bet.delay);
-  if (bet.delayMode === 'FROM_END') {
-    return Math.max(0, deadline - delaySec * 1000 - Date.now());
-  }
-  if (bet.delayMode === 'PERCENT_REMAINING') {
-    const percent = Math.min(99, Math.max(1, bet.delayPercent));
-    return Math.max(0, deadline - (windowMs * percent) / 100 - Date.now());
-  }
-  return delaySec * 1000;
 }
 
 function sleep(ms: number): Promise<void> {

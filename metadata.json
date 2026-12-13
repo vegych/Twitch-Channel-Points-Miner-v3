@@ -1,6 +1,0 @@
-{
-  "name": "Twitch Miner AI Predictor - Интеграция ИИ ставок",
-  "description": "Инструкция, готовый Python-скрипт и интерактивный симулятор интеграции Gemini AI в Twitch-Channel-Points-Miner-v2 для умных ставок на баллы канала",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

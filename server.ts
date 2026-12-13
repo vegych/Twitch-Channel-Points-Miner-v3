@@ -20,7 +20,7 @@ import dotenv from 'dotenv';
 import { WebSocketServer, WebSocket } from 'ws';
 
 import { ConfigStore, accountToken, normalizeToken } from './server/store';
-import type { AccountRecord, PanelConfig } from './server/store';
+import type { AccountRecord } from './server/store';
 import { AccountRegistry, monitor, stableDeviceId } from './server/monitor';
 import { startDeviceFlow, pollDeviceFlow } from './server/twitch/device-flow';
 import type { DeviceFlowSession } from './server/twitch/device-flow';
@@ -34,7 +34,7 @@ import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
 import { bus, history, initHistory, log } from './server/bus';
-import { checkPassword, clearCookie, hasSession, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
+import { checkPassword, clearCookie, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
 import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
 import { createTelegramHandlers } from './server/telegram/handlers';
@@ -942,7 +942,6 @@ app.get('/api/stats/points', async (req: Request, res: Response) => {
 
 // ---------------------------------------------------------------- SSL
 
-let sslLastRenewedAt = new Date().toISOString();
 // Пути известны сразу; сам сертификат создаётся в bootstrap (асинхронно).
 const ssl = {
   certPath: path.join(ROOT, 'certs', 'cert.pem'),
@@ -965,34 +964,10 @@ async function ensureSelfSignedCert() {
     const pkey = await selfsigned.generate(attrs, { keySize: 2048, notAfterDate, algorithm: 'sha256' });
     await fs.promises.writeFile(certPath, pkey.cert, 'utf8');
     await fs.promises.writeFile(keyPath, pkey.private, 'utf8');
-    sslLastRenewedAt = new Date().toISOString();
     console.log('[SSL] самоподписанный сертификат создан');
   }
   return { certPath, keyPath };
 }
-
-app.get('/api/ssl/info', (_req: Request, res: Response) => {
-  const exists = fs.existsSync(ssl.certPath) && fs.existsSync(ssl.keyPath);
-  res.json({
-    success: true,
-    sslConfigured: exists,
-    issuer: 'Twitch-Points-Miner-AI (Self-Signed)',
-    lastRenewedAt: sslLastRenewedAt,
-    status: exists ? 'Active' : 'Pending',
-  });
-});
-
-app.post('/api/ssl/generate-self-signed', async (_req: Request, res: Response) => {
-  try {
-    for (const file of [ssl.certPath, ssl.keyPath]) {
-      if (fs.existsSync(file)) fs.unlinkSync(file);
-    }
-    await ensureSelfSignedCert();
-    res.json({ success: true, message: '✅ Сертификат перевыпущен', generatedAt: sslLastRenewedAt });
-  } catch (err) {
-    fail(res, 500, `Не удалось перевыпустить сертификат: ${errorMessage(err)}`);
-  }
-});
 
 // ---------------------------------------------------------------- health
 

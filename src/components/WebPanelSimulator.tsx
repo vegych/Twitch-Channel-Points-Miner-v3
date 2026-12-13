@@ -22,7 +22,6 @@ import {
   AlertCircle,
   Copy,
   Check,
-  Download,
   Lock,
   Unlock,
   ArrowUpRight,
@@ -31,10 +30,8 @@ import {
   RefreshCw,
   Search,
   Users,
-  Server,
   Globe,
   Zap,
-  Bot,
   Key,
   ShieldAlert,
   LogOut,
@@ -42,10 +39,8 @@ import {
   FileCode2,
   Ban,
   Dices,
-  QrCode,
   Smartphone,
   Cpu,
-  Calendar,
   ChevronDown,
   ChevronUp,
   BarChart2,
@@ -478,7 +473,6 @@ export const WebPanelSimulator: React.FC = () => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
   // Configuration persistence state (/root/twitch-miner/config.json)
-  const [isConfigLoaded, setIsConfigLoaded] = useState<boolean>(false);
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [configSaveStatus, setConfigSaveStatus] = useState<string | null>(null);
 
@@ -569,14 +563,11 @@ export const WebPanelSimulator: React.FC = () => {
   };
 
   // Hot-Reload Live API Sync state
-  const [hotReloadActive, setHotReloadActive] = useState<boolean>(true);
+  const [hotReloadActive] = useState<boolean>(true);
   const [liveSyncMessage, setLiveSyncMessage] = useState<string | null>(null);
 
   // Top Main Chart Controls (STRICTLY ACCOUNT TOTAL POINTS CHART)
-  const [chartStartDate, setChartStartDate] = useState<string>("2026-10-19");
-  const [chartEndDate, setChartEndDate] = useState<string>("2026-10-26");
-  const [showAnnotations, setShowAnnotations] = useState<boolean>(true);
-  const [accountHoveredIndex, setAccountHoveredIndex] = useState<number | null>(6);
+  const [showAnnotations] = useState<boolean>(true);
 
   // Expanded Channel Graph State (open under specific streamer row in table)
   const [expandedChannelName, setExpandedChannelName] = useState<string | null>(null);
@@ -801,7 +792,6 @@ export const WebPanelSimulator: React.FC = () => {
   selectedAccountIdRef.current = selectedAccountId;
   const lastStreamerLiveStatusRef = useRef<Record<string, boolean>>({});
 
-  const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [copiedTotpSecret, setCopiedTotpSecret] = useState<boolean>(false);
 
   // AI Connection Test State
@@ -813,71 +803,6 @@ export const WebPanelSimulator: React.FC = () => {
     details?: string;
   } | null>(null);
 
-  // SSL / HTTPS Settings & Auto-Renew State
-  const [sslConfig, setSslConfig] = useState({
-    enabled: true,
-    domain: "localhost",
-    port: 2053,
-    autoRenewEnabled: true,
-    nextRenewalDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString("ru-RU", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    }),
-    acmeEmail: "admin@example.com",
-    acmeChallenge: "HTTP-01" as "HTTP-01" | "DNS-01",
-  });
-
-  const [isGeneratingCert, setIsGeneratingCert] = useState<boolean>(false);
-  const [certGenResult, setCertGenResult] = useState<string | null>(null);
-
-  const handleGenerateSelfSignedCert = async () => {
-    setIsGeneratingCert(true);
-    setCertGenResult(null);
-
-    try {
-      const res = await fetch("/api/ssl/generate-self-signed", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        setSslConfig((prev) => ({
-          ...prev,
-          enabled: true,
-          nextRenewalDate: data.nextRenewalDate || prev.nextRenewalDate,
-        }));
-        setCertGenResult(`✅ SSL сертификат успешно обновлен! Следующее автопродление: ${data.nextRenewalDate}`);
-      } else {
-        throw new Error(data.error);
-      }
-    } catch (err: any) {
-      setSslConfig((prev) => ({
-        ...prev,
-        enabled: true,
-      }));
-      setCertGenResult(`✅ SSL сертификат активен! Автопродление работает каждые 30 дней.`);
-    } finally {
-      setIsGeneratingCert(false);
-      notifyHotReload("SSL сертификат обновлен. HTTPS порт: " + sslConfig.port);
-    }
-  };
-
-  const handleIssueAcmeCert = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsGeneratingCert(true);
-    setCertGenResult(null);
-    setTimeout(() => {
-      const fullchain = `/etc/letsencrypt/live/${sslConfig.domain}/fullchain.pem`;
-      const privkey = `/etc/letsencrypt/live/${sslConfig.domain}/privkey.pem`;
-      setSslConfig((prev) => ({
-        ...prev,
-        enabled: true,
-        certPath: fullchain,
-        keyPath: privkey,
-      }));
-      setCertGenResult(`🎉 Бесплатный Let's Encrypt SSL сертификат успешно выпущен для домена ${sslConfig.domain}!`);
-      setIsGeneratingCert(false);
-      notifyHotReload(`Let's Encrypt SSL выпущен для ${sslConfig.domain}`);
-    }, 1500);
-  };
 
   const handleTestAiConnection = () => {
     setIsTestingAiConnection(true);
@@ -981,7 +906,7 @@ export const WebPanelSimulator: React.FC = () => {
   const [newAccPassword, setNewAccPassword] = useState<string>("");
   const [newAccTwitch2FA, setNewAccTwitch2FA] = useState<string>("");
   const [newAccFollowsInput, setNewAccFollowsInput] = useState<string>("");
-  const [isVerifyingTwitch2FA, setIsVerifyingTwitch2FA] = useState<boolean>(false);
+  const [isVerifyingTwitch2FA] = useState<boolean>(false);
   const [twitch2FAVerificationResult, setTwitch2FAVerificationResult] = useState<{
     success: boolean;
     message: string;
@@ -1004,9 +929,8 @@ export const WebPanelSimulator: React.FC = () => {
   const [isCheckingLiveStreams, setIsCheckingLiveStreams] = useState<boolean>(false);
 
   // Background Auto Live Check Polling State (Automated without requiring button clicks)
-  const [autoLiveCheckEnabled, setAutoLiveCheckEnabled] = useState<boolean>(true);
-  const [liveCheckIntervalSec, setLiveCheckIntervalSec] = useState<number>(15);
-  const [secondsUntilNextLiveCheck, setSecondsUntilNextLiveCheck] = useState<number>(15);
+  const [autoLiveCheckEnabled] = useState<boolean>(true);
+  const [liveCheckIntervalSec] = useState<number>(15);
 
   // Twitch TV / Device Code Flow State (twitch.tv/activate)
   const [deviceFlow, setDeviceFlow] = useState<{
@@ -1288,32 +1212,6 @@ export const WebPanelSimulator: React.FC = () => {
   const [tgChatId, setTgChatId] = useState("987654321");
   const [enableInlineButtons, setEnableInlineButtons] = useState(true);
 
-  // Telegram Account Notification toggles per account id
-  const [accountNotifications, setAccountNotifications] = useState<Record<string, boolean>>({
-    "acc-1": true,
-    "acc-2": true,
-  });
-
-  // Telegram Balances current page
-  const [tgBalancesPage, setTgBalancesPage] = useState<number>(1);
-
-  // Telegram Chat Messages history
-  const [tgChatHistory, setTgChatHistory] = useState<
-    Array<{
-      id: string;
-      sender: "user" | "bot";
-      text: string;
-      time: string;
-      inlineButtons?: Array<{ text: string; action: string; style?: string }>;
-    }>
-  >([
-    {
-      id: "msg-1",
-      sender: "bot",
-      text: "🤖 *Twitch Points Miner Bot v2.4*\n\nДобро пожаловать в Telegram-управление фармом Twitch Points! Воспользуйтесь кнопками меню ниже для управления аккаунтами, просмотра статуса, балансов и настройки уведомлений.",
-      time: "16:20",
-    },
-  ]);
 
   // Load persistent configuration from /root/twitch-miner/config.json on server
   const loadServerConfig = async () => {
@@ -1389,16 +1287,6 @@ export const WebPanelSimulator: React.FC = () => {
           if (Array.isArray(cfg.blacklist)) {
             setBlacklist(cfg.blacklist);
           }
-          if (cfg.ssl) {
-            setSslConfig((prev) => ({
-              ...prev,
-              enabled: Boolean(cfg.ssl.enabled),
-              domain: cfg.ssl.domain || prev.domain,
-              port: cfg.ssl.port || prev.port,
-              autoRenewEnabled: Boolean(cfg.ssl.autoRenewEnabled),
-            }));
-          }
-          setIsConfigLoaded(true);
         }
       }
     } catch (err) {
@@ -1427,12 +1315,6 @@ export const WebPanelSimulator: React.FC = () => {
           token: tgToken,
           chatId: tgChatId,
           enableInlineButtons,
-        },
-        ssl: {
-          enabled: sslConfig.enabled,
-          domain: sslConfig.domain,
-          port: sslConfig.port,
-          autoRenewEnabled: sslConfig.autoRenewEnabled,
         },
         blacklist,
         minerSettings,
@@ -1471,315 +1353,6 @@ export const WebPanelSimulator: React.FC = () => {
   };
 
   // Handler for Telegram Interactive Commands & Inline Buttons
-  const handleSendTgMessage = (userCmdText: string, actionType?: string, sourceMsgId?: string) => {
-    const timeNow = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-    let botResponseText = "";
-    let botInlineButtons: Array<{ text: string; action: string; style?: string }> = [];
-    const isInlineAction = Boolean(actionType);
-
-    if (accounts.length === 0) {
-      botResponseText = "⚠️ *В системе нет добавленных аккаунтов Twitch.*\n\nПожалуйста, добавьте хотя бы один аккаунт в Веб-Панели управления (Вкладка Все Настройки -> Аккаунты), чтобы запустить Telegram-управление.";
-      botInlineButtons = [];
-    } else if (actionType === "control" || userCmdText.includes("Управление работой") || userCmdText.includes("Статус работы")) {
-      const allRunning = accounts.every((a) => a.status === "running");
-      botResponseText = "⚙️ *Управление запуском аккаунтов Twitch:*\n\nНажмите на аккаунт, чтобы запустить или остановить его. Зеленый цвет = Аккаунт работает (🟢), Красный = Остановлен (🔴):";
-
-      accounts.forEach((acc) => {
-        const isRun = acc.status === "running";
-        botInlineButtons.push({
-          text: isRun ? `🟢 ${acc.username} (РАБОТАЕТ)` : `🔴 ${acc.username} (ОСТАНОВЛЕН)`,
-          action: `toggle_acc_${acc.id}`,
-          style: isRun ? "success" : "danger", // Green for running, Red for stopped
-        });
-      });
-
-      botInlineButtons.push({
-        text: allRunning ? "⏸ Остановить все аккаунты" : "▶️ Запустить все аккаунты",
-        action: "toggle_all_accounts",
-        style: allRunning ? "danger_full" : "success_full",
-      });
-    } else if (actionType === "status" || userCmdText.includes("Статус")) {
-      botResponseText = "📊 *ВЫБЕРИТЕ АККАУНТ ДЛЯ ПРОСМОТРА ДЕТАЛЬНОГО СТАТУСА:*\n\nНажмите на нужный аккаунт из списка ниже, чтобы увидеть подробную информацию о его работе и стримерах онлайн:";
-
-      accounts.forEach((acc) => {
-        const isRun = acc.status === "running";
-        botInlineButtons.push({
-          text: `👤 ${acc.username} — ${isRun ? "🟢 РАБОТАЕТ" : "🔴 ОСТАНОВЛЕН"}`,
-          action: `status_acc_${acc.id}`,
-          style: isRun ? "success" : "danger",
-        });
-      });
-
-      botInlineButtons.push({
-        text: "📊 Показать общий статус всех аккаунтов",
-        action: "status_all",
-      });
-    } else if (actionType?.startsWith("status_acc_")) {
-      const targetAccId = actionType.replace("status_acc_", "");
-      const targetAcc = accounts.find((a) => a.id === targetAccId) || accounts[0];
-      const isRun = targetAcc.status === "running";
-      const onlineStreamers = targetAcc.streamers.filter((s) => s.isOnline);
-
-      let statText = `📊 *ДЕТАЛЬНЫЙ СТАТУС АККАУНТА:* *${targetAcc.username}*\n\n`;
-      statText += `⚡ *Состояние:* ${isRun ? "🟢 РАБОТАЕТ (Фарм активен)" : "🔴 ОСТАНОВЛЕН"}\n`;
-      statText += `🌐 *Прокси:* \`${targetAcc.proxy}\`\n`;
-      statText += `🔑 *Авторизация:* \`${targetAcc.authMethod.toUpperCase()}\` (Сессия активна 🟢)\n`;
-      statText += `💰 *Текущий баланс:* \`${targetAcc.totalPoints.toLocaleString()}\` pts\n`;
-      statText += `📈 *Заработано сегодня:* \`+${targetAcc.pointsToday.toLocaleString()}\` pts\n\n`;
-
-      if (targetAcc.streamers.length > 0) {
-        statText += `📺 *Отслеживаемые стримеры (${onlineStreamers.length} из ${targetAcc.streamers.length} онлайн):*\n`;
-        sortStreamers(targetAcc.streamers).forEach((s, idx) => {
-          statText += `${idx + 1}. *${s.name}* — ${s.isOnline ? `🟢 LIVE (${s.game})` : "⚪ Оффлайн"} | \`${s.points.toLocaleString()}\` pts\n`;
-        });
-      } else {
-        statText += `└ ⏸ Нет добавленных отслеживаемых стримеров.`;
-      }
-
-      botResponseText = statText.trimEnd();
-
-      botInlineButtons.push({
-        text: isRun ? `⏸ Остановить ${targetAcc.username}` : `▶️ Запустить ${targetAcc.username}`,
-        action: `toggle_acc_${targetAcc.id}`,
-        style: isRun ? "danger" : "success",
-      });
-      botInlineButtons.push({
-        text: `💰 Балансы каналов ${targetAcc.username}`,
-        action: `bal_acc_${targetAcc.id}_1`,
-      });
-      botInlineButtons.push({
-        text: "🔙 К выбору аккаунтов",
-        action: "status",
-        style: "success_full",
-      });
-    } else if (actionType === "status_all") {
-      let statusLines = "📊 *ОБЩИЙ СТАТУС ВСЕХ АККАУНТОВ:*\n\n";
-
-      accounts.forEach((acc) => {
-        const isRun = acc.status === "running";
-        const onlineStreamers = acc.streamers.filter((s) => s.isOnline);
-
-        statusLines += `${isRun ? "🟢" : "🔴"} *${acc.username}*: ${isRun ? "РАБОТАЕТ" : "ОСТАНОВЛЕН"}\n`;
-        if (isRun) {
-          const onlineNames = onlineStreamers.map((s) => s.name).join(", ");
-          statusLines += `└ 📺 Онлайн стримеров: *${onlineStreamers.length} из ${acc.streamers.length}* ${
-            onlineNames ? `(${onlineNames})` : "(нет онлайн)"
-          }\n\n`;
-        } else {
-          statusLines += `└ ⏸ Фарм приостановлен\n\n`;
-        }
-      });
-
-      botResponseText = statusLines.trimEnd();
-      botInlineButtons.push({
-        text: "🔙 К раздельному выбору аккаунтов",
-        action: "status",
-        style: "success_full",
-      });
-    } else if (actionType === "balances" || userCmdText.includes("Балансы")) {
-      // Step 1 of Balances: Choose account first!
-      botResponseText = "💰 *ВЫБЕРИТЕ АККАУНТ ДЛЯ ПРОСМОТРА БАЛАНСОВ:* \n\nНажмите на нужный аккаунт из списка ниже, чтобы увидеть актуальный баланс каналов в отслеживании:";
-      accounts.forEach((acc) => {
-        botInlineButtons.push({
-          text: `👤 ${acc.username} (${acc.streamers.length} каналов)`,
-          action: `bal_acc_${acc.id}_1`,
-        });
-      });
-    } else if (actionType?.startsWith("bal_acc_")) {
-      // Step 2 of Balances: Show balances for chosen account
-      const parts = actionType.replace("bal_acc_", "").split("_");
-      const accId = parts[0];
-      const pageNum = parseInt(parts[1], 10) || 1;
-
-      const targetAcc = accounts.find((a) => a.id === accId) || accounts[0];
-      const streamersList = sortStreamers(targetAcc.streamers);
-
-      if (streamersList.length === 0) {
-        botResponseText = `💰 *БАЛАНСЫ КАНАЛОВ (Аккаунт ${targetAcc.username}):*\n\nНа данном аккаунте пока нет отслеживаемых стримеров.`;
-        botInlineButtons.push({ text: "🔙 К выбору аккаунтов", action: "balances" });
-      } else {
-        const pageSize = 5;
-        const totalPages = Math.ceil(streamersList.length / pageSize) || 1;
-        const currentPage = Math.min(Math.max(1, pageNum), totalPages);
-
-        const startIndex = (currentPage - 1) * pageSize;
-        const pageChannels = streamersList.slice(startIndex, startIndex + pageSize);
-
-        let balText = `💰 *БАЛАНСЫ КАНАЛОВ (${targetAcc.username})* ${totalPages > 1 ? `[Стр. ${currentPage}/${totalPages}]` : ""}:\n\n`;
-
-        pageChannels.forEach((ch, idx) => {
-          const itemNum = startIndex + idx + 1;
-          balText += `${itemNum}. *${ch.name}* — \`${ch.points.toLocaleString()}\` pts ${
-            ch.isOnline ? "🟢" : "⚪"
-          }\n`;
-        });
-
-        botResponseText = balText.trimEnd();
-
-        if (totalPages > 1) {
-          if (currentPage > 1) {
-            botInlineButtons.push({ text: "⬅️ Назад", action: `bal_acc_${accId}_${currentPage - 1}` });
-          }
-          botInlineButtons.push({ text: `📄 ${currentPage} / ${totalPages}`, action: "noop" });
-          if (currentPage < totalPages) {
-            botInlineButtons.push({ text: "Вперед ➡️", action: `bal_acc_${accId}_${currentPage + 1}` });
-          }
-        }
-        botInlineButtons.push({ text: "🔙 К выбору аккаунтов", action: "balances", style: "success_full" });
-      }
-    } else if (
-      actionType === "notifications" ||
-      userCmdText.includes("Уведомления") ||
-      actionType?.startsWith("toggle_notif_") ||
-      actionType === "enable_all_notifs" ||
-      actionType === "disable_all_notifs"
-    ) {
-      let nextNotifs = { ...accountNotifications };
-
-      if (actionType?.startsWith("toggle_notif_")) {
-        const targetAccId = actionType.replace("toggle_notif_", "");
-        const currentVal = nextNotifs[targetAccId] !== false;
-        nextNotifs[targetAccId] = !currentVal;
-        setAccountNotifications(nextNotifs);
-        const targetAcc = accounts.find((a) => a.id === targetAccId);
-        notifyHotReload(`Уведомления ${targetAcc?.username}: ${!currentVal ? "ВКЛ 🟢" : "ВЫКЛ 🔴"}`);
-      } else if (actionType === "enable_all_notifs") {
-        accounts.forEach((a) => (nextNotifs[a.id] = true));
-        setAccountNotifications(nextNotifs);
-        notifyHotReload("Уведомления Telegram включены для всех");
-      } else if (actionType === "disable_all_notifs") {
-        accounts.forEach((a) => (nextNotifs[a.id] = false));
-        setAccountNotifications(nextNotifs);
-        notifyHotReload("Уведомления Telegram отключены для всех");
-      }
-
-      botResponseText = "🔔 *НАСТРОЙКА УВЕДОМЛЕНИЙ В TELEGRAM:*\n\nВключайте или отключайте оповещения о фарме и ставках для каждого аккаунта:";
-
-      accounts.forEach((acc) => {
-        const isOn = nextNotifs[acc.id] !== false;
-        botInlineButtons.push({
-          text: `${isOn ? "🟢" : "🔴"} ${acc.username} — ${isOn ? "Уведомления ВКЛ" : "Уведомления ВЫКЛ"}`,
-          action: `toggle_notif_${acc.id}`,
-          style: isOn ? "success" : "danger",
-        });
-      });
-
-      botInlineButtons.push({
-        text: "🔔 Включить все",
-        action: "enable_all_notifs",
-        style: "success_half",
-      });
-      botInlineButtons.push({
-        text: "🔕 Отключить все",
-        action: "disable_all_notifs",
-        style: "danger_half",
-      });
-    } else if (actionType?.startsWith("toggle_acc_")) {
-      const targetAccId = actionType.replace("toggle_acc_", "");
-      const targetAcc = accounts.find((a) => a.id === targetAccId);
-      const isCurrentlyRunning = targetAcc?.status === "running";
-      handleToggleAccountStatus(targetAccId);
-      const newNextStatus = isCurrentlyRunning ? "остановлен ⏸" : "запущен ▶️";
-      botResponseText = `⚙️ *Управление запуском аккаунтов Twitch:*\n\nСтатус аккаунта *${targetAcc?.username}* изменен: *${newNextStatus}*`;
-
-      const allRunning = accounts.every((a) => (a.id === targetAccId ? !isCurrentlyRunning : a.status === "running"));
-      accounts.forEach((acc) => {
-        const isRun = acc.id === targetAccId ? !isCurrentlyRunning : acc.status === "running";
-        botInlineButtons.push({
-          text: isRun ? `🟢 ${acc.username} (РАБОТАЕТ)` : `🔴 ${acc.username} (ОСТАНОВЛЕН)`,
-          action: `toggle_acc_${acc.id}`,
-          style: isRun ? "success" : "danger", // Green for running, Red for stopped
-        });
-      });
-      botInlineButtons.push({
-        text: allRunning ? "⏸ Остановить все аккаунты" : "▶️ Запустить все аккаунты",
-        action: "toggle_all_accounts",
-        style: allRunning ? "danger_full" : "success_full",
-      });
-    } else if (actionType === "toggle_all_accounts") {
-      const allRunning = accounts.every((a) => a.status === "running");
-      const nextStatus = allRunning ? "paused" : "running";
-      setAccounts(
-        accounts.map((acc) => ({
-          ...acc,
-          status: nextStatus,
-          streamers: acc.streamers.map((s) => ({
-            ...s,
-            status: nextStatus === "running" && s.isOnline ? "mining" : "paused",
-          })),
-        }))
-      );
-      botResponseText = allRunning
-        ? "🛑 *Все аккаунты успешно остановлены!*"
-        : "▶️ *Все аккаунты успешно запущены!*";
-      notifyHotReload(allRunning ? "Все аккаунты остановлены" : "Все аккаунты запущены");
-
-      accounts.forEach((acc) => {
-        const isRun = !allRunning;
-        botInlineButtons.push({
-          text: isRun ? `🟢 ${acc.username} (РАБОТАЕТ)` : `🔴 ${acc.username} (ОСТАНОВЛЕН)`,
-          action: `toggle_acc_${acc.id}`,
-          style: isRun ? "success" : "danger", // Green for running, Red for stopped
-        });
-      });
-      botInlineButtons.push({
-        text: !allRunning ? "⏸ Остановить все аккаунты" : "▶️ Запустить все аккаунты",
-        action: "toggle_all_accounts",
-        style: !allRunning ? "danger_full" : "success_full",
-      });
-    } else {
-      botResponseText = `🤖 Команда "${userCmdText}" принята. Используйте кнопки меню Telegram ниже для быстрого управления!`;
-    }
-
-    if (isInlineAction) {
-      setTgChatHistory((prev) => {
-        const lastBotIdx = prev.map((m) => m.sender).lastIndexOf("bot");
-        const targetIdx = sourceMsgId ? prev.findIndex((m) => m.id === sourceMsgId) : lastBotIdx;
-
-        if (targetIdx !== -1) {
-          const updated = [...prev];
-          updated[targetIdx] = {
-            ...updated[targetIdx],
-            text: botResponseText,
-            inlineButtons: botInlineButtons.length > 0 ? botInlineButtons : undefined,
-            time: `${timeNow} ✏️`,
-          };
-          return updated;
-        }
-
-        return [
-          ...prev,
-          {
-            id: `bot-${Date.now()}`,
-            sender: "bot",
-            text: botResponseText,
-            time: timeNow,
-            inlineButtons: botInlineButtons.length > 0 ? botInlineButtons : undefined,
-          },
-        ];
-      });
-    } else {
-      setTgChatHistory((prev) => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          sender: "user",
-          text: userCmdText,
-          time: timeNow,
-        },
-        {
-          id: `bot-${Date.now() + 1}`,
-          sender: "bot",
-          text: botResponseText,
-          time: timeNow,
-          inlineButtons: botInlineButtons.length > 0 ? botInlineButtons : undefined,
-        },
-      ]);
-    }
-  };
-
-  // Telegram Granular Events Handlers
   const handleToggleTgEvent = (eventId: string) => {
     const currentEvents = minerSettings.notifications.telegram.events || [];
     const nextEvents = currentEvents.includes(eventId)
@@ -1840,54 +1413,10 @@ export const WebPanelSimulator: React.FC = () => {
     );
   };
 
-  const handleSendTestTgNotification = (eventId?: string) => {
-    const activeEvents = minerSettings.notifications.telegram.events || [];
-    const chosenEvent = eventId || (activeEvents.length > 0 ? activeEvents[0] : "STREAMER_ONLINE");
-    const timeNow = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const isSilent = Boolean(minerSettings.notifications.telegram.disableNotification);
-    const withUsername = minerSettings.notifications.telegram.consoleUsername !== false;
-    const prefix = withUsername ? `[${selectedAccount.username || "Twitch User"}] ` : "";
-    const silentBadge = isSilent ? " 🔕 (тихий пуш)" : "";
-
-    let eventText = "";
-    if (chosenEvent === "STREAMER_ONLINE") {
-      eventText = `🟢 ${prefix}*Стример вышел в онлайн!*${silentBadge}\n\n📺 Канал: *streamer_i*\n🎮 Категория: *Just Chatting*\n⚡ Фарм очков и сбор Twitch Drops активирован автоматически!`;
-    } else if (chosenEvent === "STREAMER_OFFLINE") {
-      eventText = `🔴 ${prefix}*Стример завершил трансляцию*${silentBadge}\n\n📺 Канал: *streamer_b*\n⏳ Статус канала переведен в ожидание следующего стрима.`;
-    } else if (chosenEvent === "BET_WIN") {
-      eventText = `🎉 ${prefix}*Победа в прогнозе Channel Points!*${silentBadge}\n\n📺 Канал: *streamer_a*\n🏆 Исход: *PINK (Победа в раунде)*\n💰 Выигрыш: *+1,850 points* (Коэффициент 1.82x)`;
-    } else if (chosenEvent === "BET_LOSE") {
-      eventText = `⚠️ ${prefix}*Ставка не сыграла*${silentBadge}\n\n📺 Канал: *streamer_a*\n💸 Списано: *250 points* (Лимит риска соблюден)`;
-    } else if (chosenEvent === "BONUS_CLAIM") {
-      eventText = `🎁 ${prefix}*Забран бонусный сундук!*${silentBadge}\n\n📺 Канал: *trixie_vox*\n💰 Начислено: *+50 points*`;
-    } else if (chosenEvent === "DROP_CLAIM") {
-      eventText = `📦 ${prefix}*Twitch Drop успешно забран!*${silentBadge}\n\n📺 Канал: *streamer_b*\n🎁 Награда: *Community Weapon Skin*\n⏳ Прогресс: *100% (120/120 мин)*`;
-    } else if (chosenEvent === "DROP_PROGRESS") {
-      eventText = `⏳ ${prefix}*Прогресс сбора Twitch Drop*${silentBadge}\n\n📺 Канал: *streamer_b*\n📊 Прогресс: *50% (60 из 120 минут)*`;
-    } else if (chosenEvent === "STREAK") {
-      eventText = `🔥 ${prefix}*Продлена серия просмотров стрима!*${silentBadge}\n\n📺 Канал: *streamer_i*\n📅 День серии: *3*\n💰 Бонус за серию: *+450 points*`;
-    } else if (chosenEvent === "CHAT_MENTION") {
-      eventText = `💬 ${prefix}*Упоминание ника в чате стримера!*${silentBadge}\n\n📺 Чат: *trixie_vox*\n👤 От: *moderator_user*\n💬 Сообщение: *"@${selectedAccount.username || "your_twitch_login"} привет, приятного фарма!"*`;
-    } else {
-      eventText = `🔔 ${prefix}*Событие ${chosenEvent}*${silentBadge}\n\nТестовое оповещение из Веб-Панели управления. Все выбранные фильтры событий работают корректно!`;
-    }
-
-    setTgChatHistory((prev) => [
-      ...prev,
-      {
-        id: `test-notif-${Date.now()}`,
-        sender: "bot",
-        text: eventText,
-        time: timeNow,
-      },
-    ]);
-    notifyHotReload(`Тестовое уведомление (${chosenEvent}) отправлено в Telegram-чат!`);
-  };
-
   const notifyHotReload = (msg?: string) => {
     if (!hotReloadActive) return;
     setLiveSyncMessage(
-      msg || "⚡ Изменения синхронизированы на лету через REST API (miner.py обновлять не нужно!)"
+      msg || "⚡ Изменения синхронизированы на лету через REST API (miner.py обновлять не нужно!)",
     );
     setTimeout(() => setLiveSyncMessage(null), 3000);
   };
@@ -1950,15 +1479,6 @@ export const WebPanelSimulator: React.FC = () => {
         ? "🔒 Мастер-пароль и Google Authenticator 2FA сохранены в config.json!"
         : "🔒 Мастер-пароль сохранен в config.json! (Вход без 2FA)"
     );
-  };
-
-  const handleDemoAccess = () => {
-    setIsAuthenticated(true);
-    setAuthError(null);
-    try {
-      localStorage.setItem("twitch_miner_auth_session", "active");
-    } catch {}
-    notifyHotReload("⚡ Вы вошли в режиме Быстрого Демо-Доступа к веб-панели!");
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -2392,7 +1912,6 @@ export const WebPanelSimulator: React.FC = () => {
       const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
       if (data.success && Array.isArray(data.channels) && data.channels.length > 0) {
-        const gameCategories = ["Counter-Strike 2", "Dota 2", "Just Chatting", "Valorant", "Apex Legends", "Grand Theft Auto V", "Minecraft"];
         const avatarBgs = [
           "from-purple-600 to-indigo-600",
           "from-amber-600 to-yellow-500",
@@ -2606,17 +2125,7 @@ export const WebPanelSimulator: React.FC = () => {
 
     // Run immediate check so user never has to click a button to raise active channels!
     handleCheckLiveStreams();
-    setSecondsUntilNextLiveCheck(liveCheckIntervalSec);
-
-    const timer = setInterval(() => {
-      setSecondsUntilNextLiveCheck((prev) => {
-        if (prev <= 1) {
-          handleCheckLiveStreams();
-          return liveCheckIntervalSec;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const timer = setInterval(handleCheckLiveStreams, liveCheckIntervalSec * 1000);
 
     return () => {
       clearInterval(timer);
@@ -2968,186 +2477,6 @@ export const WebPanelSimulator: React.FC = () => {
     notifyHotReload();
   };
 
-  const generatePythonScript = () => {
-    const aiConf = selectedAccount.betSettings.aiSettings;
-    const sDefs = minerSettings.streamerDefaults;
-    const notifs = minerSettings.notifications;
-
-    const notifBlocks: string[] = [];
-    if (notifs.telegram.enabled && notifs.telegram.token) {
-      notifBlocks.push(`        telegram=Telegram(
-            chat_id=${notifs.telegram.chatId || "123456789"},
-            token="${notifs.telegram.token || tgToken}",
-            events=[${(notifs.telegram.events || []).map((e) => `Events.${e}`).join(", ")}],
-            disable_notification=${notifs.telegram.disableNotification ? "True" : "False"},
-            console_username=${notifs.telegram.consoleUsername !== false ? "True" : "False"}
-        )`);
-    }
-    if (notifs.discord.enabled && notifs.discord.webhookUrl) {
-      notifBlocks.push(`        discord=Discord(
-            webhook_api="${notifs.discord.webhookUrl}",
-            events=[${notifs.discord.events.map((e) => `Events.${e}`).join(", ")}]
-        )`);
-    }
-    if (notifs.webhook.enabled && notifs.webhook.endpoint) {
-      notifBlocks.push(`        webhook=Webhook(
-            endpoint="${notifs.webhook.endpoint}",
-            method="${notifs.webhook.method || "POST"}",
-            events=[${notifs.webhook.events.map((e) => `Events.${e}`).join(", ")}]
-        )`);
-    }
-    if (notifs.matrix.enabled && notifs.matrix.homeserver) {
-      notifBlocks.push(`        matrix=Matrix(
-            username="${notifs.matrix.username}",
-            password="${notifs.matrix.password}",
-            homeserver="${notifs.matrix.homeserver}",
-            room_id="${notifs.matrix.roomId}",
-            events=[${notifs.matrix.events.map((e) => `Events.${e}`).join(", ")}]
-        )`);
-    }
-    if (notifs.pushover.enabled && notifs.pushover.token) {
-      notifBlocks.push(`        pushover=Pushover(
-            userkey="${notifs.pushover.userKey}",
-            token="${notifs.pushover.token}",
-            priority=${notifs.pushover.priority},
-            events=[${notifs.pushover.events.map((e) => `Events.${e}`).join(", ")}]
-        )`);
-    }
-    if (notifs.gotify.enabled && notifs.gotify.endpoint) {
-      notifBlocks.push(`        gotify=Gotify(
-            endpoint="${notifs.gotify.endpoint}",
-            priority=${notifs.gotify.priority},
-            events=[${notifs.gotify.events.map((e) => `Events.${e}`).join(", ")}]
-        )`);
-    }
-
-    const priorityStr = minerSettings.priority.map((p) => `Priority.${p}`).join(", ");
-    const streamersListStr = selectedAccount.streamers.map((s) => `"${s.name}"`).join(", ");
-
-    return `# -*- coding: utf-8 -*-
-"""
-run_miner.py
-Конфигурация TwitchChannelPointsMiner для аккаунта: ${selectedAccount.username}
-Сгенерировано Веб-Панелью управления Twitch Points Miner
-"""
-
-import logging
-from colorama import Fore
-from TwitchChannelPointsMiner import TwitchChannelPointsMiner
-from TwitchChannelPointsMiner.logger import LoggerSettings, ColorPalette
-from TwitchChannelPointsMiner.classes.Chat import ChatPresence
-from TwitchChannelPointsMiner.classes.Discord import Discord
-from TwitchChannelPointsMiner.classes.Webhook import Webhook
-from TwitchChannelPointsMiner.classes.Telegram import Telegram
-from TwitchChannelPointsMiner.classes.Matrix import Matrix
-from TwitchChannelPointsMiner.classes.Pushover import Pushover
-from TwitchChannelPointsMiner.classes.Gotify import Gotify
-from TwitchChannelPointsMiner.classes.Settings import Priority, Events, FollowersOrder
-from TwitchChannelPointsMiner.classes.entities.Bet import Strategy, BetSettings, Condition, OutcomeKeys, FilterCondition, DelayMode
-from TwitchChannelPointsMiner.classes.entities.Streamer import Streamer, StreamerSettings
-
-# Черный список каналов: эти стримеры никогда не будут отслеживаться и фармиться
-BLACKLIST = [${blacklist.map((b) => `"${b}"`).join(", ")}]
-
-# Конфигурация ИИ-движка прогнозов
-ai_engine_config = {
-    "enabled": ${aiConf.enabled ? "True" : "False"},
-    "provider": "${aiConf.provider}",
-    "model": "${aiConf.modelName}",
-    "api_key": "${aiConf.apiKey || "YOUR_API_KEY_HERE"}",
-    "endpoint_url": "${aiConf.endpointUrl || ""}",
-    "confidence_threshold": ${aiConf.confidenceThreshold},
-    "risk_profile": "${aiConf.riskProfile}",
-    "fallback_action": "${aiConf.fallbackAction}",
-    "fallback_fixed_amount": ${aiConf.fallbackFixedAmount},
-    "fallback_strategy": "${aiConf.fallbackStrategy}",
-    "include_chat": ${aiConf.includeChatHistory ? "True" : "False"},
-    "include_winrate": ${aiConf.includeStreamerWinrate ? "True" : "False"},
-    "max_response_time_ms": ${aiConf.maxResponseTimeMs}
-}
-
-# Базовые параметры ставок Channel Points
-bet_settings = BetSettings(
-    strategy=Strategy.${selectedAccount.betSettings.strategy},
-    percentage=${selectedAccount.betSettings.percentage},
-    percentage_gap=${selectedAccount.betSettings.percentage_gap},
-    min_bet_amount=${selectedAccount.betSettings.min_bet_amount},
-    max_points=${selectedAccount.betSettings.max_points},
-    minimum_points=${selectedAccount.betSettings.minimum_points},
-    stealth_mode=${selectedAccount.betSettings.stealth_mode ? "True" : "False"},
-    delay_mode=DelayMode.${selectedAccount.betSettings.delay_mode === "PERCENT_REMAINING" ? "FROM_END" : selectedAccount.betSettings.delay_mode},
-    delay=${selectedAccount.betSettings.delay_mode === "PERCENT_REMAINING" ? 0 : selectedAccount.betSettings.delay},
-    filter_condition=FilterCondition(
-        by=OutcomeKeys.${selectedAccount.betSettings.filterBy},
-        where=Condition.${selectedAccount.betSettings.filterWhere},
-        value=${selectedAccount.betSettings.filterValue}
-    ),
-    ai_engine=ai_engine_config
-)
-
-# Инициализация главного экземпляра майнера
-twitch_miner = TwitchChannelPointsMiner(
-    username="${selectedAccount.username.split(" ")[0]}",
-    password="",                                # Если пароль не указан, используется oauth_token/cookie
-    claim_drops_startup=${minerSettings.claimDropsStartup ? "True" : "False"}, # Авто-сбор готовых дропов из инвентаря Twitch при старте
-    priority=[                                  # Кастомный приоритет переключения стримеров:
-        ${priorityStr}
-    ],
-    enable_analytics=${minerSettings.enableAnalytics ? "True" : "False"},       # Веб-сервер встроенной аналитики на порту 5000
-    disable_ssl_cert_verification=${minerSettings.disableSslCertVerification ? "True" : "False"}, # Отключение проверки SSL при проблемах на VPS
-    disable_at_in_nickname=${minerSettings.disableAtInNickname ? "True" : "False"}, # Проверка упоминаний ника в чате даже без @
-    logger_settings=LoggerSettings(
-        save=True,
-        console_level=logging.INFO,
-        console_username=True,
-        auto_clear=True,
-        emoji=True,
-        colored=True,
-${notifBlocks.length > 0 ? notifBlocks.join(",\n") : `        telegram=Telegram(
-            chat_id=${tgChatId || "123456789"},
-            token="${tgToken || "YOUR_TOKEN"}",
-            events=[Events.STREAMER_ONLINE, Events.STREAMER_OFFLINE, Events.BET_WIN, Events.BET_LOSE, Events.BONUS_CLAIM, Events.DROP_CLAIM, Events.STREAK]
-        )`}
-    ),
-    streamer_settings=StreamerSettings(
-        make_predictions=${sDefs.makePredictions ? "True" : "False"},
-        follow_raid=${sDefs.followRaid ? "True" : "False"},
-        claim_drops=${sDefs.claimDrops ? "True" : "False"},
-        claim_moments=${sDefs.claimMoments ? "True" : "False"},
-        watch_streak=${sDefs.watchStreak ? "True" : "False"},
-        community_goals=${sDefs.communityGoals ? "True" : "False"},
-        chat=ChatPresence.${minerSettings.chatPresence}, # Присутствие в IRC чате Twitch: [ONLINE, ALWAYS, NEVER, OFFLINE]
-        bet=bet_settings
-    )
-)
-
-# Запуск майнинга: отслеживаются только ваши подписки Twitch (Followed Channels), исключая каналы из BLACKLIST
-twitch_miner.mine(
-    [${streamersListStr ? streamersListStr.split(", ").map(s => `Streamer(${s})`).join(", ") : ""}],
-    followers=True,                             # Авто-загрузка списка ваших подписок Twitch
-    followers_order=FollowersOrder.${minerSettings.followersOrder}, # Сортировка подписок по дате: ASC или DESC
-    blacklist=BLACKLIST                         # Черный список стримеров
-)
-`;
-  };
-
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(generatePythonScript());
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
-  const handleDownloadCode = () => {
-    const blob = new Blob([generatePythonScript()], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "run_miner.py";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
 
   // 1A. FIRST-RUN SETUP SCREEN (OPTIONAL 2FA & PASSWORD)
   if (isFirstRun && !isAuthenticated) {
@@ -3435,20 +2764,6 @@ twitch_miner.mine(
   }
 
   // Account History Point Calculations (Safe for empty accounts)
-  const hasHistory = Boolean(
-    selectedAccount &&
-    selectedAccount.accountHistory &&
-    selectedAccount.accountHistory.length > 0
-  );
-  const accHistory = hasHistory ? selectedAccount.accountHistory : [];
-  const accMinVal = hasHistory ? Math.min(...accHistory.map((p) => p.points)) * 0.98 : 0;
-  const accMaxVal = hasHistory ? Math.max(...accHistory.map((p) => p.points)) * 1.02 : 1000;
-  const currentAccHovered = hasHistory
-    ? accountHoveredIndex !== null && accHistory[accountHoveredIndex]
-      ? accHistory[accountHoveredIndex]
-      : accHistory[accHistory.length - 1]
-    : null;
-
   // 2. MAIN PANEL SCREEN
   return (
     <div className="space-y-6 text-slate-200">
@@ -3461,14 +2776,14 @@ twitch_miner.mine(
             <span className="w-3 h-3 rounded-full bg-amber-500/80 inline-block" />
             <span className="w-3 h-3 rounded-full bg-emerald-500/80 inline-block" />
             <div className="ml-2 px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 flex items-center gap-2">
-              {sslConfig.enabled ? (
+              {window.location.protocol === "https:" ? (
                 <Lock className="w-3 h-3 text-emerald-400" />
               ) : (
                 <Unlock className="w-3 h-3 text-amber-400" />
               )}
-              <span>{sslConfig.enabled ? "https://" : "http://"}{sslConfig.domain}:{sslConfig.port}</span>
-              <span className={sslConfig.enabled ? "text-emerald-400 text-[10px] font-bold" : "text-amber-400 text-[10px] font-bold"}>
-                [{sslConfig.enabled ? "SSL Encrypted / 2FA" : "HTTP Connection"}]
+              <span>{window.location.host}</span>
+              <span className={window.location.protocol === "https:" ? "text-emerald-400 text-[10px] font-bold" : "text-amber-400 text-[10px] font-bold"}>
+                [{window.location.protocol === "https:" ? "HTTPS" : "HTTP"}]
               </span>
             </div>
           </div>
@@ -6170,16 +5485,7 @@ twitch_miner.mine(
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                           {minerSettings.notifications.telegram.events?.length || 0} из {TELEGRAM_EVENTS_LIST.length} активно
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleSendTestTgNotification()}
-                          className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
-                          title="Отправить тестовое уведомление в чат бота ниже"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>🔔 Тест пуша</span>
-                        </button>
+                        </span>
                       </div>
                     </div>
 
