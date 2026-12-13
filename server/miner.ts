@@ -120,6 +120,7 @@ export class AccountRuntime {
       username: account.username,
       autoClaim: this.claimDropsEnabled(),
       getLanguage: () => this.lang,
+      getPinnedChannel: (campaignId) => this.campaignChannel.get(campaignId),
     });
   }
 
@@ -733,6 +734,8 @@ export class AccountRuntime {
   private handlePoints(earned: PointsEarned): void {
     const channel = this.tracked.get(earned.channelId);
     const login = channel?.login ?? earned.channelId;
+    const game = String(channel?.game ?? '').trim();
+    const label = game ? `${login} • ${game}` : login;
     const reason = earned.reasonCode ?? 'UNKNOWN';
 
     this.deps.monitor.primeBalance(this.account.id, login, {
@@ -773,7 +776,7 @@ export class AccountRuntime {
         );
       }
     } else {
-      log('info', `🚀 +${earned.points} → ${streamerWithPoints(login, earned.balance)} - Reason: ${reason}.`, {
+      log('info', `🚀 +${earned.points} → ${streamerWithPoints(label, earned.balance)} - Reason: ${reason}.`, {
         category: 'CLAIM',
         accountId: this.account.id,
         channelLogin: login,

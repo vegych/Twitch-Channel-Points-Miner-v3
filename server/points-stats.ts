@@ -26,6 +26,14 @@ export interface HistoryPoint {
   event: string | null;
   reason: string;
   login?: string;
+  /** Сколько начислено именно в этом событии. */
+  delta?: number;
+}
+
+interface DailyEarned {
+  date: string;
+  earned: number;
+  balance: number;
 }
 
 const MAX_EVENTS = 50_000;
@@ -40,8 +48,13 @@ export class PointsStats {
   private timezone = 'Europe/Moscow';
   private dayFormatter: Intl.DateTimeFormat;
   private timeFormatter: Intl.DateTimeFormat;
+  /** Дневная история из старого TCPM: accountId → login → дни. */
+  private historicalDaily: Record<string, Record<string, DailyEarned[]>> = {};
 
-  constructor(private readonly file: string) {
+  constructor(
+    private readonly file: string,
+    private readonly channelHistoryFile?: string,
+  ) {
     this.dayFormatter = this.makeDayFormatter(this.timezone);
     this.timeFormatter = this.makeTimeFormatter(this.timezone);
   }
@@ -99,6 +112,18 @@ export class PointsStats {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         log('warn', `[stats] не удалось прочитать ${this.file}: ${(err as Error).message}`);
+      }
+    }
+
+    if (this.channelHistoryFile) {
+      try {
+        const raw = await fs.readFile(this.channelHistoryFile, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') this.historicalDaily = parsed;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          log('warn', `[stats] не удалось прочитать ${this.channelHistoryFile}: ${(err as Error).message}`);
+        }
       }
     }
   }
@@ -174,6 +199,7 @@ export class PointsStats {
           event: `${event.delta > 0 ? '+' : ''}${event.delta} - ${event.reason}`,
           reason: event.reason,
           login: event.login,
+          delta: event.delta,
         };
       });
   }
@@ -205,6 +231,45 @@ export class PointsStats {
     return out;
   }
 
+  /** Дневные начисления по каналам: старое TCPM + текущие события. */
+  channelDaily(accountId: string): Record<string, DailyEarned[]> {
+    const byLogin = new Map<string, Map<string, DailyEarned>>();
+
+    const historical = this.historicalDaily[accountId] ?? {};
+    for (const [login, days] of Object.entries(historical)) {
+      if (!Array.isArray(days)) continue;
+      const map = new Map<string, DailyEarned>();
+      for (const day of days) {
+        if (!day?.date) continue;
+        map.set(day.date, {
+          date: day.date,
+          earned: Number(day.earned ?? 0),
+          balance: Number(day.balance ?? 0),
+        });
+      }
+      byLogin.set(login.toLowerCase(), map);
+    }
+
+    for (const event of this.events) {
+      if (event.accountId !== accountId || event.delta <= 0) continue;
+      const login = String(event.login ?? '').toLowerCase();
+      if (!login) continue;
+      const date = this.dayKey(event.at);
+      const map = byLogin.get(login) ?? new Map<string, DailyEarned>();
+      const entry = map.get(date) ?? { date, earned: 0, balance: event.balance };
+      entry.earned += event.delta;
+      entry.balance = event.balance;
+      map.set(date, entry);
+      byLogin.set(login, map);
+    }
+
+    const result: Record<string, DailyEarned[]> = {};
+    for (const [login, map] of byLogin) {
+      result[login] = [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
+    }
+    return result;
+  }
+
   /** Всё, что нужно панели одним вызовом. */
   summary(accountId: string) {
     const today = this.today(accountId);
@@ -217,6 +282,7 @@ export class PointsStats {
       byReason: today.byReason,
       series,
       history: this.history(accountId),
+      channelDaily: this.channelDaily(accountId),
       streaks: this.streaks(accountId),
       lastBalance: last?.balance ?? null,
       lastBalanceAt: last?.at ?? null,

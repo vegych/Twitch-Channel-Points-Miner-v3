@@ -66,7 +66,10 @@ app.use(express.json({ limit: '4mb' }));
 const store = new ConfigStore(path.join(ROOT, 'config.json'));
 const registry = new AccountRegistry(store);
 const bets = new BetStore(path.join(ROOT, 'bets.json'));
-const pointsStats = new PointsStats(path.join(ROOT, 'points.json'));
+const pointsStats = new PointsStats(
+  path.join(ROOT, 'points.json'),
+  path.join(ROOT, 'channel-history.json'),
+);
 
 // Ключ ИИ: приоритет у .env, но панель тоже умеет его хранить (aiSettings).
 const startupConfig = store.readSync();

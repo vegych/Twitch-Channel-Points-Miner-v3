@@ -216,6 +216,21 @@ The **“farmed today”** counter resets at 00:00 in the selected IANA time zon
 
 Change it in **Settings → Priority & IRC → Time zone**. The setting is stored as `minerSettings.timezone` and applies to all accounts; it also affects day boundaries in the points history and the “streak today” flag.
 
+### Importing history from the old Python miner
+
+If you still have the TCPM `analytics/<username>/*.json` files, you can import the daily earnings history:
+
+```bash
+python3 import-analytics.py \
+  --analytics /root/Twitch-Channel-Points-Miner-v2/analytics/<username> \
+  --account-id <account_id> \
+  --out /root/twitch-miner/channel-history.json \
+  --timezone Europe/Moscow
+systemctl restart twitch-miner
+```
+
+The panel will show daily earnings per channel (last 90 days) and merge new events automatically.
+
 ## Credits and borrowed ideas
 
 This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:

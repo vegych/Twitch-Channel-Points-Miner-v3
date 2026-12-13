@@ -11,6 +11,7 @@ config.json.bak
 logs.json
 points.json
 bets.json
+channel-history.json
 certs/
 release/
 server.mjs

@@ -71,6 +71,14 @@ interface HistoryPoint {
   points: number;
   event: string | null; // e.g. "+450 - WATCH_STREAK"
   reason: string; // e.g. "WATCH_STREAK"
+  delta?: number; // начислено в этом событии
+  balance?: number; // баланс канала на этот момент
+}
+
+interface DailyEarned {
+  date: string;
+  earned: number;
+  balance: number;
 }
 
 interface StreamerItem {
@@ -98,6 +106,8 @@ interface StreamerItem {
   status: "mining" | "idle" | "paused";
   winRate: number;
   historyPoints: HistoryPoint[];
+  /** Дневная история начислений (включая старый TCPM). */
+  dailyHistory?: DailyEarned[];
 }
 
 interface AiBettingConfig {
@@ -2789,11 +2799,15 @@ export const WebPanelSimulator: React.FC = () => {
             if (acc.id !== accountId) return acc;
             const byChannel = (data.byChannel ?? {}) as Record<string, number>;
             const streaks = (data.streaks ?? {}) as Record<string, { today: boolean; days: number }>;
+            const dailyByChannel = (data.channelDaily ?? {}) as Record<string, DailyEarned[]>;
             const streamers = acc.streamers.map((s) => ({
               ...s,
               pointsToday: Math.max(0, Number(byChannel[s.name.toLowerCase()] ?? s.pointsToday ?? 0)),
               streakToday: Boolean(streaks[s.name.toLowerCase()]?.today),
               streakDays: Number(streaks[s.name.toLowerCase()]?.days ?? 0),
+              dailyHistory: Array.isArray(dailyByChannel[s.name.toLowerCase()])
+                ? dailyByChannel[s.name.toLowerCase()]
+                : s.dailyHistory,
             }));
 
             return {
@@ -3883,13 +3897,45 @@ twitch_miner.mine(
                     <tbody className="divide-y divide-slate-850">
                       {sortStreamers(selectedAccount.streamers).map((s) => {
                         const isExpanded = expandedChannelName === s.name;
-                        // История канала — только из реальных событий сервера.
-                        const historyPoints = (selectedAccount.accountHistory ?? []).filter(
-                          (h: any) =>
-                            h.login && String(h.login).toLowerCase() === s.name.toLowerCase(),
-                        );
+                        // Статистика начислений канала: дневная история из старого
+                        // TCPM + текущие события. Показываем накопленное «заработано»,
+                        // а не просто текущий баланс.
+                        const daily = s.dailyHistory ?? [];
+                        let historyPoints: HistoryPoint[];
+                        if (daily.length > 1) {
+                          let cumulative = 0;
+                          historyPoints = daily.slice(-90).map((day) => {
+                            const earned = Number(day.earned ?? 0);
+                            cumulative += earned;
+                            return {
+                              date: day.date,
+                              fullTime: day.date,
+                              points: cumulative,
+                              balance: Number(day.balance ?? 0),
+                              event: null,
+                              reason: "EARNED",
+                              delta: earned,
+                            };
+                          });
+                        } else {
+                          const channelEvents = (selectedAccount.accountHistory ?? []).filter(
+                            (h: any) =>
+                              h.login && String(h.login).toLowerCase() === s.name.toLowerCase(),
+                          );
+                          let cumulative = 0;
+                          historyPoints = channelEvents.map((h: any) => {
+                            const delta = Number(h.delta ?? 0);
+                            cumulative += delta;
+                            return {
+                              ...h,
+                              points: cumulative,
+                              balance: h.points,
+                              delta,
+                            };
+                          });
+                        }
                         const hasStreamerHistory = historyPoints.length > 1;
-                        const sPoints = hasStreamerHistory ? historyPoints.map((p) => p.points) : [s.points || 0];
+                        const sPoints = hasStreamerHistory ? historyPoints.map((p) => p.points) : [0];
                         const streamerMinVal = Math.min(...sPoints) * 0.98;
                         const streamerMaxVal = Math.max(...sPoints) * 1.02;
                         const curChannelHovered = hasStreamerHistory
@@ -4047,8 +4093,7 @@ twitch_miner.mine(
                                     <div className="flex justify-between items-center border-b border-slate-800 pb-2 text-xs font-mono">
                                       <span className="font-bold text-white flex items-center gap-2">
                                         <BarChart2 className="w-4 h-4 text-purple-400" />
-                                        <span>Индивидуальная статистика канала: <strong className="text-purple-300 text-sm">{s.name}</strong></span>
-                                      </span>
+                                        <span>Индивидуальная статистика канала: <strong className="text-purple-300 text-sm">{s.name}</strong></span>                                      </span>
 
                                       <div className="flex items-center gap-3">
                                         <span className="text-emerald-400 font-bold">Винрейт ставок: {s.winRate}%</span>
@@ -4059,7 +4104,7 @@ twitch_miner.mine(
                                     {/* Streamer Individual TCPM Chart */}
                                     {!hasStreamerHistory ? (
                                       <div className="h-36 bg-slate-950 rounded-lg p-3 flex flex-col items-center justify-center text-center text-xs text-slate-400 border border-slate-800 font-mono">
-                                        История баллов канала пока пуста
+                                        История начислений канала пока пуста
                                       </div>
                                     ) : (
                                       <div className="h-64 bg-slate-950 rounded-lg p-3 relative flex flex-col justify-between overflow-hidden border border-slate-800">
@@ -4198,22 +4243,31 @@ twitch_miner.mine(
                                               className="absolute z-20 bg-slate-900 border border-slate-700 rounded-lg p-2 text-[11px] font-mono space-y-0.5 shadow-xl pointer-events-none"
                                             >
                                               <div className="text-[9px] text-slate-400">{curChannelHovered.fullTime}</div>
-                                              <div>Points: <strong className="text-white">{curChannelHovered.points.toLocaleString()}</strong></div>
-                                              <div>Reason: <strong className="text-purple-300">{curChannelHovered.reason}</strong></div>
+                                              <div>Заработано: <strong className="text-white">{curChannelHovered.points.toLocaleString()}</strong></div>
+                                              {typeof curChannelHovered.delta === "number" && (
+                                                <div>За день: <strong className="text-emerald-300">+{curChannelHovered.delta.toLocaleString()}</strong></div>
+                                              )}
+                                              {typeof curChannelHovered.balance === "number" && (
+                                                <div>Баланс: <strong className="text-amber-300">{curChannelHovered.balance.toLocaleString()}</strong></div>
+                                              )}
                                             </div>
                                           )}
                                         </div>
 
                                         <div className="flex justify-between items-center text-[10px] font-mono text-slate-400 border-t border-slate-800 pt-1.5">
-                                          {historyPoints.map((p, idx) => (
-                                            <span
-                                              key={idx}
-                                              onClick={() => setChannelHoveredIndex(idx)}
-                                              className={`cursor-pointer hover:text-white ${channelHoveredIndex === idx ? "text-purple-300 font-bold" : ""}`}
-                                            >
-                                              {p.date}
-                                            </span>
-                                          ))}
+                                          {historyPoints.map((p, idx) => {
+                                            const step = Math.max(1, Math.ceil(historyPoints.length / 10));
+                                            if (idx !== 0 && idx !== historyPoints.length - 1 && idx % step !== 0) return null;
+                                            return (
+                                              <span
+                                                key={idx}
+                                                onClick={() => setChannelHoveredIndex(idx)}
+                                                className={`cursor-pointer hover:text-white ${channelHoveredIndex === idx ? "text-purple-300 font-bold" : ""}`}
+                                              >
+                                                {p.date.slice(5)}
+                                              </span>
+                                            );
+                                          })}
                                         </div>
                                       </div>
                                     )}

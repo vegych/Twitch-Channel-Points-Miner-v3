@@ -28,6 +28,8 @@ export interface DropProgress {
   dropInstanceId: string | null;
   /** Логины каналов, на которых идёт эта кампания (для таблицы панели). */
   channelLogins: string[];
+  /** Игра кампании. */
+  gameName: string | null;
 }
 
 export interface DropsTrackerOptions {
@@ -36,6 +38,8 @@ export interface DropsTrackerOptions {
   autoClaim: boolean;
   /** Текущий язык уведомлений. */
   getLanguage?: () => Language;
+  /** Канал, закреплённый за кампанией (для строки «у какого стримера»). */
+  getPinnedChannel?: (campaignId: string) => string | null | undefined;
 }
 
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
@@ -169,6 +173,7 @@ export class DropsTracker {
           isClaimable: !isClaimed && Boolean(dropInstanceId),
           dropInstanceId,
           channelLogins: loginsByCampaign.get(campaignId) ?? [],
+          gameName: campaign?.game?.name ?? null,
         };
         result.push(progress);
 
@@ -205,12 +210,20 @@ export class DropsTracker {
     if (!isQuarter || !increased) return;
     this.lastPercent.set(key, progress.percent);
 
-    log('info', `📦 ${this.describe(progress)}`, {
+    const where = this.describeWhere(progress);
+    log('info', `📦 ${this.describe(progress)}${where ? ` • ${where}` : ''}`, {
       category: 'DROP',
       accountId: this.options.accountId,
       streamer: progress.name,
       noRender: false,
     });
+  }
+
+  /** Игра и канал, через который качалась кампания. */
+  private describeWhere(progress: DropProgress): string {
+    const pinned = this.options.getPinnedChannel?.(progress.campaignId);
+    const channel = String(pinned ?? progress.channelLogins[0] ?? '').trim();
+    return [progress.gameName, channel].filter(Boolean).join(' • ');
   }
 
   private async claim(gql: TwitchGql, progress: DropProgress): Promise<void> {
@@ -249,32 +262,34 @@ export class DropsTracker {
     this.claimLog.set(instance, state);
 
     const meta = { category: 'DROP' as const, accountId: this.options.accountId };
+    const where = this.describeWhere(progress);
+    const suffix = where ? ` • ${where}` : '';
 
     if (state === 'success') {
-      log('success', t(this.lang(), 'log.dropClaim', {
+      log('success', `${t(this.lang(), 'log.dropClaim', {
         name: progress.name,
         benefit: progress.benefit,
         watched: progress.watchedMinutes,
         required: progress.requiredMinutes,
         percent: progress.percent,
-      }), { ...meta, streamer: progress.name });
+      })}${suffix}`, { ...meta, streamer: progress.name });
       return;
     }
 
     if (state === 'not-connected') {
       log(
         'warn',
-        t(this.lang(), 'log.dropNotConnected', { name: progress.name, benefit: progress.benefit }),
+        `${t(this.lang(), 'log.dropNotConnected', { name: progress.name, benefit: progress.benefit })}${suffix}`,
         meta,
       );
       return;
     }
 
-    log('warn', t(this.lang(), 'log.dropFailed', {
+    log('warn', `${t(this.lang(), 'log.dropFailed', {
       name: progress.name,
       benefit: progress.benefit,
       reason: detail || 'Twitch',
-    }), meta);
+    })}${suffix}`, meta);
   }
 
   private describe(progress: DropProgress): string {

@@ -35,6 +35,7 @@ copy('README.ru.md');
 copy('scripts/install.sh', 'install.sh');
 copy('scripts/tunnel.sh', 'tunnel.sh');
 copy('scripts/cloudflare_setup.py', 'cloudflare_setup.py');
+copy('scripts/import-analytics.py', 'import-analytics.py');
 
 const tar = path.join(root, 'release', 'twitch-miner-linux-x64.tar.gz');
 fs.rmSync(tar, { force: true });
