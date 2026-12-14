@@ -117,7 +117,7 @@ function readPanelAiSettings(config: any) {
   };
 }
 
-const miner = new MinerManager({ store, registry, monitor, advisor, bets, points: pointsStats, streaks });
+const miner = new MinerManager({ store, registry, monitor, advisor, bets, points: pointsStats, streaks, stateDir: ROOT });
 
 /** Активные предикшны, собранные из PubSub (для панели и ручных ставок). */
 const activePredictions = new Map<string, PredictionEvent>();
@@ -1183,6 +1183,8 @@ function openLocalBrowser(url: string): void {
 async function bootstrap(): Promise<void> {
   await ensureSelfSignedCert();
   await bets.load();
+  // Брошенные pending-ставки прошлых дней не должны висеть и путаться с новыми предикшенами.
+  await bets.expirePending(24 * 60 * 60_000);
   await pointsStats.load();
   await streaks.load();
   await miner.sync();

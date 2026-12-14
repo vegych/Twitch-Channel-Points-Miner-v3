@@ -10,9 +10,13 @@
  * Формат строки награды как в TCPM: `Mailbox (Mailbox) 120/120 (100%)`.
  */
 
+import { promises as fs, readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { TwitchGql, ChannelCampaignProgress } from './twitch/gql';
 import { emitEvent, log } from './bus';
 import { t, normalizeLanguage, type Language } from './i18n';
+
+type ClaimState = 'success' | 'not-connected' | 'failed';
 
 export interface DropProgress {
   campaignId: string;
@@ -40,6 +44,8 @@ export interface DropsTrackerOptions {
   getLanguage?: () => Language;
   /** Канал, закреплённый за кампанией (для строки «у какого стримера»). */
   getPinnedChannel?: (campaignId: string) => string | null | undefined;
+  /** Каталог, где хранить drops-state-<account>.json (антидубль после рестарта). */
+  stateDir?: string;
 }
 
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
@@ -49,14 +55,85 @@ const CHANNEL_CACHE_TTL_MS = 15 * 60 * 1000;
 
 export class DropsTracker {
   private lastPercent = new Map<string, number>();
-  private claimLog = new Map<string, 'success' | 'not-connected' | 'failed'>();
+  private claimLog = new Map<string, ClaimState>();
   private channelCampaigns = new Map<
     string,
     { login: string; campaigns: ChannelCampaignProgress[]; at: number }
   >();
   private lastResult: DropProgress[] = [];
+  private saveTimer: NodeJS.Timeout | null = null;
 
-  constructor(private options: DropsTrackerOptions) {}
+  constructor(private options: DropsTrackerOptions) {
+    this.loadState();
+  }
+
+  private get stateFile(): string | null {
+    if (!this.options.stateDir) return null;
+    const safe = this.options.accountId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(this.options.stateDir, `drops-state-${safe}.json`);
+  }
+
+  /** Состояние claim/прогресса переживает рестарт — не повторяем те же строки. */
+  private loadState(): void {
+    const file = this.stateFile;
+    if (!file) return;
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as {
+        claims?: Record<string, ClaimState>;
+        percents?: Record<string, number>;
+      };
+      for (const [key, value] of Object.entries(raw.claims ?? {})) {
+        if (value === 'success' || value === 'not-connected' || value === 'failed') {
+          this.claimLog.set(key, value);
+        }
+      }
+      for (const [key, value] of Object.entries(raw.percents ?? {})) {
+        const percent = Number(value);
+        if (Number.isFinite(percent)) this.lastPercent.set(key, percent);
+      }
+    } catch {
+      // файла ещё нет или он повреждён — начнём с чистого состояния
+    }
+  }
+
+  private scheduleSave(): void {
+    if (!this.stateFile || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.saveState();
+    }, 500);
+    this.saveTimer.unref?.();
+  }
+
+  private async saveState(): Promise<void> {
+    const file = this.stateFile;
+    if (!file) return;
+    try {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      const payload = {
+        claims: Object.fromEntries(this.claimLog),
+        percents: Object.fromEntries(this.lastPercent),
+      };
+      await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+      await fs.rename(tmp, file);
+    } catch {
+      // некритично: в худшем случае после рестарта повторим строку
+    }
+  }
+
+  private isClaimSettled(instance: string | null): boolean {
+    if (!instance) return false;
+    const state = this.claimLog.get(instance);
+    return state === 'success' || state === 'not-connected';
+  }
+
+  private label(progress: DropProgress): string {
+    const benefit = String(progress.benefit ?? '').trim();
+    const name = String(progress.name ?? '').trim();
+    if (!benefit || benefit.toLowerCase() === name.toLowerCase()) return name;
+    return `${name} (${benefit})`;
+  }
 
   /** Последний срез прогресса — нужен приоритету DROPS. */
   snapshot(): DropProgress[] {
@@ -178,7 +255,10 @@ export class DropsTracker {
         result.push(progress);
 
         this.logProgress(progress);
-        if (progress.isClaimable) await this.claim(gql, progress);
+        // Уже принятую (в т.ч. без привязки игрового аккаунта) награду не дёргаем повторно.
+        if (progress.isClaimable && !this.isClaimSettled(progress.dropInstanceId)) {
+          await this.claim(gql, progress);
+        }
       }
     }
 
@@ -201,6 +281,10 @@ export class DropsTracker {
 
   private logProgress(progress: DropProgress): void {
     if (progress.isClaimed) return;
+    // 100% + доступная награда → сразу claim: не шлём две строки подряд про один дроп.
+    if (progress.isClaimable && progress.percent >= 100) return;
+    // Награда уже обработана (в т.ч. в прошлом запуске) — прогресс не повторяем.
+    if (this.isClaimSettled(progress.dropInstanceId)) return;
 
     const key = `${progress.campaignId}:${progress.dropId}`;
     const previous = this.lastPercent.get(key);
@@ -209,6 +293,7 @@ export class DropsTracker {
 
     if (!isQuarter || !increased) return;
     this.lastPercent.set(key, progress.percent);
+    this.scheduleSave();
 
     const where = this.describeWhere(progress);
     log('info', `📦 ${this.describe(progress)}${where ? ` • ${where}` : ''}`, {
@@ -248,27 +333,29 @@ export class DropsTracker {
 
     if (state === 'success') {
       this.lastPercent.set(`${progress.campaignId}:${progress.dropId}`, 100);
+      this.scheduleSave();
     }
   }
 
-  /** Одну и ту же причину не повторяем каждые 5 минут. */
+  /** Одну и ту же причину не повторяем каждые 5 минут и после перезапуска. */
   private logClaimState(
     instance: string,
-    state: 'success' | 'not-connected' | 'failed',
+    state: ClaimState,
     progress: DropProgress,
     detail: string,
   ): void {
     if (this.claimLog.get(instance) === state) return;
     this.claimLog.set(instance, state);
+    this.scheduleSave();
 
     const meta = { category: 'DROP' as const, accountId: this.options.accountId };
     const where = this.describeWhere(progress);
     const suffix = where ? ` • ${where}` : '';
+    const label = this.label(progress);
 
     if (state === 'success') {
       log('success', `${t(this.lang(), 'log.dropClaim', {
-        name: progress.name,
-        benefit: progress.benefit,
+        label,
         watched: progress.watchedMinutes,
         required: progress.requiredMinutes,
         percent: progress.percent,
@@ -277,22 +364,17 @@ export class DropsTracker {
     }
 
     if (state === 'not-connected') {
-      log(
-        'warn',
-        `${t(this.lang(), 'log.dropNotConnected', { name: progress.name, benefit: progress.benefit })}${suffix}`,
-        meta,
-      );
+      log('warn', `${t(this.lang(), 'log.dropNotConnected', { label })}${suffix}`, meta);
       return;
     }
 
     log('warn', `${t(this.lang(), 'log.dropFailed', {
-      name: progress.name,
-      benefit: progress.benefit,
+      label,
       reason: detail || 'Twitch',
     })}${suffix}`, meta);
   }
 
   private describe(progress: DropProgress): string {
-    return `${progress.name} (${progress.benefit}) ${progress.watchedMinutes}/${progress.requiredMinutes} (${progress.percent}%)`;
+    return `${this.label(progress)} ${progress.watchedMinutes}/${progress.requiredMinutes} (${progress.percent}%)`;
   }
 }

@@ -28,6 +28,8 @@ export interface BetRecord {
   status: BetStatus;
   payout: number | null;
   resolvedAt: string | null;
+  /** Когда результат ставки уже записан в лог (чтобы не дублировать после рестарта). */
+  resultLoggedAt?: string | null;
 }
 
 export interface BetStats {
@@ -61,6 +63,38 @@ export class BetStore {
         console.warn(`[bets] не удалось прочитать ${this.file}:`, (err as Error).message);
       }
     }
+  }
+
+  /**
+   * Старые pending-ставки, результат которых так и не пришёл (например,
+   * предикшн был закрыт, пока панель не работала), помечаем canceled.
+   * Иначе они копятся и могут связаться с чужим points-earned.
+   */
+  async expirePending(maxAgeMs = 24 * 60 * 60_000): Promise<number> {
+    await this.load();
+    const now = Date.now();
+    let changed = 0;
+
+    for (const bet of this.bets) {
+      if (bet.status !== 'pending') continue;
+      const placedAt = Date.parse(bet.placedAt);
+      if (!Number.isFinite(placedAt) || now - placedAt <= maxAgeMs) continue;
+      bet.status = 'canceled';
+      bet.payout = null;
+      bet.resolvedAt = new Date().toISOString();
+      changed += 1;
+    }
+
+    if (changed) await this.persist();
+    return changed;
+  }
+
+  async markLogged(id: string): Promise<void> {
+    await this.load();
+    const bet = this.bets.find((item) => item.id === id);
+    if (!bet || bet.resultLoggedAt) return;
+    bet.resultLoggedAt = new Date().toISOString();
+    await this.persist();
   }
 
   async add(bet: Omit<BetRecord, 'id' | 'placedAt' | 'status' | 'payout' | 'resolvedAt'>): Promise<BetRecord> {
@@ -120,6 +154,31 @@ export class BetStore {
       if (bet.accountId !== accountId || bet.channelLogin.toLowerCase() !== key || bet.status !== 'won') continue;
       const at = Date.parse(bet.resolvedAt ?? bet.placedAt);
       if (!Number.isFinite(at) || now - at > withinMs) continue;
+      if (at > bestAt) {
+        bestAt = at;
+        best = bet;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Ставка, которая завершилась совсем недавно и ещё не попала в лог.
+   * Только её можно связать с пришедшим points-earned(PREDICTION):
+   * иначе старое начисление/чужой предикшн выдавались за неактуальный результат.
+   */
+  recentlyResolvedForChannel(accountId: string, login: string, withinMs = 2 * 60_000): BetRecord | null {
+    const now = Date.now();
+    const key = login.toLowerCase();
+    let best: BetRecord | null = null;
+    let bestAt = 0;
+
+    for (const bet of this.bets) {
+      if (bet.accountId !== accountId || bet.channelLogin.toLowerCase() !== key) continue;
+      if (bet.status !== 'won' && bet.status !== 'refunded') continue;
+      if (bet.resultLoggedAt) continue;
+      const at = Date.parse(bet.resolvedAt ?? '');
+      if (!Number.isFinite(at) || at > now || now - at > withinMs) continue;
       if (at > bestAt) {
         bestAt = at;
         best = bet;

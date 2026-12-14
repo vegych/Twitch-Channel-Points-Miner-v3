@@ -26,3 +26,126 @@ select {
   -ms-overflow-style: none;  /* IE and Edge */
   scrollbar-width: none;  /* Firefox */
 }
+
+/* Mobile: таблица каналов превращается в компактные карточки,
+   чтобы название канала и игры было видно полностью, а колонки не наезжали. */
+@media (max-width: 767px) {
+  .channel-table {
+    display: block;
+    width: 100%;
+  }
+  .channel-table thead {
+    display: none;
+  }
+  .channel-table tbody {
+    display: block;
+    width: 100%;
+  }
+  .channel-table tbody tr.channel-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "streamer streamer streamer actions"
+      "today balance streak streak";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 4px;
+    padding: 10px 0;
+  }
+  .channel-row > td {
+    vertical-align: middle;
+  }
+  .channel-row > td:nth-child(1) {
+    grid-area: streamer;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .channel-row > td:nth-child(2) {
+    grid-area: today;
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0;
+    text-align: left;
+    font-size: 11px;
+  }
+  .channel-row > td:nth-child(4) {
+    grid-area: balance;
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0;
+    text-align: left;
+    font-size: 11px;
+  }
+  .channel-row > td:nth-child(5) {
+    grid-area: streak;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    text-align: left;
+  }
+  .channel-row > td:nth-child(8) {
+    grid-area: actions;
+    justify-self: end;
+    align-self: center;
+    padding: 0;
+  }
+  .channel-row > td:nth-child(2)::before {
+    content: "Сегодня";
+  }
+  .channel-row > td:nth-child(4)::before {
+    content: "Баланс";
+  }
+  .channel-row > td:nth-child(5)::before {
+    content: "Стрик";
+  }
+  .channel-row > td:nth-child(2)::before,
+  .channel-row > td:nth-child(4)::before,
+  .channel-row > td:nth-child(5)::before {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 9px;
+    font-weight: 500;
+    color: rgb(148 163 184);
+    white-space: nowrap;
+  }
+  .channel-row > td:nth-child(5) > span.inline-flex {
+    gap: 2px;
+  }
+  .channel-row > td:nth-child(5) > span.inline-flex > span:first-child {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+  .channel-row > td:nth-child(5) > span.inline-flex > span:last-child {
+    font-size: 10px;
+  }
+  .channel-table tbody tr.channel-expand-row {
+    display: block;
+  }
+  .channel-expand-row > td {
+    display: block;
+    width: 100%;
+    padding: 8px 0;
+  }
+}
+
+@media (max-width: 339px) {
+  .channel-table tbody tr.channel-row {
+    column-gap: 6px;
+  }
+  .channel-row > td:nth-child(2),
+  .channel-row > td:nth-child(4) {
+    font-size: 10px;
+  }
+  .channel-row > td:nth-child(2)::before,
+  .channel-row > td:nth-child(4)::before,
+  .channel-row > td:nth-child(5)::before {
+    font-size: 8px;
+  }
+  .channel-row > td:nth-child(5) > span.inline-flex > span:first-child {
+    font-size: 9px;
+    padding: 1px 3px;
+  }
+}

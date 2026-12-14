@@ -41,6 +41,8 @@ interface MinerDeps {
   bets: BetStore;
   points: PointsStats;
   streaks: StreakStore;
+  /** Каталог для drops-state-*.json (антидубль логов дропсов после рестарта). */
+  stateDir?: string;
 }
 
 interface TrackedChannel {
@@ -135,6 +137,7 @@ export class AccountRuntime {
       autoClaim: this.claimDropsEnabled(),
       getLanguage: () => this.lang,
       getPinnedChannel: (campaignId) => this.campaignChannel.get(campaignId),
+      stateDir: this.deps.stateDir,
     });
   }
 
@@ -850,25 +853,24 @@ export class AccountRuntime {
     });
 
     // points-earned по ставке: показываем подробную строку TCPM, а не общий WATCH-формат.
+    // Связываем только со ставкой, которая реально завершилась последние 2 минуты
+    // и ещё не залогирована. Иначе старый/чужой предикшн выдавался за актуальный результат.
     const predictionBet =
       reason === 'PREDICTION'
-        ? (this.deps.bets.latestWonForChannel(this.account.id, login) ??
-            this.deps.bets.latestForChannel(this.account.id, login))
+        ? this.deps.bets.recentlyResolvedForChannel(this.account.id, login, 2 * 60_000)
         : null;
-    if (predictionBet) {
-      if (!this.resultLogged.has(predictionBet.id)) {
-        this.resultLogged.add(predictionBet.id);
-        // points-earned приходит только при выигрыше/возврате, баланс здесь самый свежий.
-        const status =
-          predictionBet.status === 'refunded' || predictionBet.status === 'canceled'
-            ? predictionBet.status
-            : 'won';
-        this.logPredictionResult(
-          { ...predictionBet, status },
-          earned.balance,
-          status === 'won' ? earned.points : 0,
-        );
-      }
+    if (predictionBet && !this.isResultLogged(predictionBet)) {
+      this.markResultLogged(predictionBet.id);
+      // points-earned приходит только при выигрыше/возврате, баланс здесь самый свежий.
+      const status =
+        predictionBet.status === 'refunded' || predictionBet.status === 'canceled'
+          ? predictionBet.status
+          : 'won';
+      this.logPredictionResult(
+        { ...predictionBet, status },
+        earned.balance,
+        status === 'won' ? earned.points : 0,
+      );
     } else {
       log('info', `🚀 +${earned.points} → ${streamerWithPoints(label, earned.balance)} - Reason: ${reason}.`, {
         category: 'CLAIM',
@@ -1017,18 +1019,27 @@ export class AccountRuntime {
           // Баланс и сумма в points-earned свежее, поэтому победу логируем там.
           // Если событие почему-то не пришло — через 30 секунд пишем сами.
           setTimeout(() => {
-            if (this.resultLogged.has(bet.id)) return;
-            this.resultLogged.add(bet.id);
+            if (this.isResultLogged(bet)) return;
+            this.markResultLogged(bet.id);
             this.logPredictionResult(bet, this.pointsByLogin.get(bet.channelLogin.toLowerCase()) ?? 0);
           }, 30_000).unref();
-        } else if (!this.resultLogged.has(bet.id)) {
-          this.resultLogged.add(bet.id);
+        } else if (!this.isResultLogged(bet)) {
+          this.markResultLogged(bet.id);
           this.logPredictionResult(bet, balance);
         }
 
         emitEvent({ type: 'bet', accountId: this.account.id, channelLogin: bet.channelLogin, bet, resolved: true });
       }
     }
+  }
+
+  private isResultLogged(bet: BetRecord): boolean {
+    return this.resultLogged.has(bet.id) || Boolean(bet.resultLoggedAt);
+  }
+
+  private markResultLogged(betId: string): void {
+    this.resultLogged.add(betId);
+    void this.deps.bets.markLogged(betId).catch(() => undefined);
   }
 
   /** Результат ставки в формате TCPM: 📊 EventPrediction: … - Result: WIN/LOSE, Gained: … */
