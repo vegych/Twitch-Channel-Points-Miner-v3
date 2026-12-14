@@ -2839,17 +2839,20 @@ export const WebPanelSimulator: React.FC = () => {
                   <table className="w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 font-mono">
-                        <th className="pb-3 font-medium w-[39%] md:w-auto">Стример</th>
-                        <th className="pb-3 font-medium text-center md:text-right w-[18%] md:w-auto">
-                          <span className="md:hidden leading-tight">Сегодня<span className="block text-[9px] text-amber-300/80">🔥 стрик</span></span>
+                        <th className="pb-3 font-medium w-[34%] md:w-auto pr-1">Стример</th>
+                        <th className="pb-3 font-medium text-center md:text-right w-[15%] md:w-auto">
+                          <span className="md:hidden">Сегодня</span>
                           <span className="hidden md:inline">Нафармлено сегодня</span>
                         </th>
                         <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
-                        <th className="pb-3 font-medium text-right w-[22%] md:w-auto pr-1">
+                        <th className="pb-3 font-medium text-right w-[19%] md:w-auto pr-1 md:pr-1">
                           <span className="md:hidden">Баланс</span>
                           <span className="hidden md:inline">Текущий баланс</span>
                         </th>
-                        <th className="pb-3 font-medium text-center hidden md:table-cell">Стрик просмотра</th>
+                        <th className="pb-3 font-medium text-center w-[11%] md:w-auto pl-1">
+                          <span className="md:hidden">Стрик</span>
+                          <span className="hidden md:inline">Стрик просмотра</span>
+                        </th>
                         <th className="pb-3 font-medium text-center hidden md:table-cell">Сбор Drops</th>
                         <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
                         <th className="pb-3 font-medium text-center w-[21%] md:w-auto text-[10px] md:text-xs">Действия</th>
@@ -2915,8 +2918,8 @@ export const WebPanelSimulator: React.FC = () => {
                                   : "hover:bg-slate-850/50"
                               }`}
                             >
-                              <td className="py-3 font-bold text-white min-w-0">
-                                <div className="flex items-center gap-2 min-w-0">
+                              <td className="py-3 font-bold text-white min-w-0 pr-1">
+                                <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
                                   <span
                                     role="img"
                                     aria-label={s.isOnline ? "LIVE" : "Оффлайн"}
@@ -2932,11 +2935,11 @@ export const WebPanelSimulator: React.FC = () => {
                                       onError={(e) => {
                                         (e.target as HTMLElement).style.display = "none";
                                       }}
-                                      className="w-7 h-7 rounded-lg object-cover shadow border border-slate-700/60 shrink-0"
+                                      className="w-6 h-6 md:w-7 md:h-7 rounded-lg object-cover shadow border border-slate-700/60 shrink-0"
                                     />
                                   ) : (
                                     <div
-                                      className={`w-7 h-7 rounded-lg bg-gradient-to-tr ${s.avatarBg} flex items-center justify-center text-[10px] text-white font-bold shadow shrink-0`}
+                                      className={`w-6 h-6 md:w-7 md:h-7 rounded-lg bg-gradient-to-tr ${s.avatarBg} flex items-center justify-center text-[10px] text-white font-bold shadow shrink-0`}
                                     >
                                       {s.name.substring(0, 2).toUpperCase()}
                                     </div>
@@ -2952,24 +2955,23 @@ export const WebPanelSimulator: React.FC = () => {
                                 </div>
                               </td>
                               <td className="py-3 text-center md:text-right font-mono text-emerald-400 font-bold whitespace-nowrap">
-                                <div>+{s.pointsToday.toLocaleString()}</div>
-                                <div className="md:hidden text-[10px] text-amber-300 font-bold">🔥 {s.streakDays}</div>
+                                +{s.pointsToday.toLocaleString()}
                               </td>
                               <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
                               <td className="py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap pr-1">
                                 {s.points.toLocaleString()}<span className="hidden sm:inline"> points</span>
                               </td>
-                              <td className="py-3 text-center hidden md:table-cell">
+                              <td className="py-3 text-center pl-0.5 md:pl-0">
                                 <span
                                   title="Текущий стрик просмотра"
-                                  className="inline-block px-2 py-0.5 rounded bg-amber-950/40 border border-amber-800/40 text-[10px] font-mono text-amber-300 font-bold"
+                                  className="inline-block px-1 md:px-2 py-0.5 rounded bg-amber-950/40 border border-amber-800/40 text-[9px] md:text-[10px] font-mono text-amber-300 font-bold whitespace-nowrap leading-tight"
                                 >
                                   🔥 {s.streakDays}
                                 </span>
                                 {s.streakToday && (
                                   <span
                                     title="Бонус WATCH_STREAK уже начислен сегодня"
-                                    className="block text-[9px] text-emerald-400 mt-0.5"
+                                    className="hidden md:block text-[9px] text-emerald-400 mt-0.5 whitespace-nowrap"
                                   >
                                     ✓ сегодня
                                   </span>
@@ -3019,7 +3021,7 @@ export const WebPanelSimulator: React.FC = () => {
                                       });
                                     }}
                                     className="p-1 rounded bg-slate-800 text-purple-300 hover:bg-purple-900 hover:text-white border border-slate-700 cursor-pointer transition"
-                                    title="Изменить баллы и статус канала вручную"
+                                    title="Изменить стрик канала вручную"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
