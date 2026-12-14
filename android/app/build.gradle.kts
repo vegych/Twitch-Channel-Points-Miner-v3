@@ -53,6 +53,24 @@ val syncNodeAssets = tasks.register("syncNodeAssets") {
             process.env.PANEL_LOCAL_ONLY = 'true';
             process.env.MINIAPP_URL = '';
             process.env.PANEL_PASSWORD = '';
+            const fs = require('fs');
+            const logFile = path.join(dataDir, 'node.log');
+            let logSize = 0;
+            try { fs.writeFileSync(logFile, ''); } catch (e) {}
+            const appendLog = (chunk) => {
+              try {
+                const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+                if (logSize + text.length > 200000) { fs.writeFileSync(logFile, ''); logSize = 0; }
+                fs.appendFileSync(logFile, text);
+                logSize += text.length;
+              } catch (e) {}
+            };
+            const stdoutWrite = process.stdout.write.bind(process.stdout);
+            const stderrWrite = process.stderr.write.bind(process.stderr);
+            process.stdout.write = (chunk, encoding, callback) => { appendLog(chunk); return stdoutWrite(chunk, encoding, callback); };
+            process.stderr.write = (chunk, encoding, callback) => { appendLog(chunk); return stderrWrite(chunk, encoding, callback); };
+            process.on('uncaughtException', (err) => appendLog('\n[uncaught] ' + (err && err.stack ? err.stack : err) + '\n'));
+            process.on('unhandledRejection', (err) => appendLog('\n[unhandled] ' + (err && err.stack ? err.stack : err) + '\n'));
             require('./server.cjs');
             """.trimIndent(),
         )

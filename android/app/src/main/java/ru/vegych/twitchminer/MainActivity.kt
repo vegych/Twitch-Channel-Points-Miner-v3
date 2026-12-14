@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +26,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -180,6 +182,7 @@ class MainActivity : AppCompatActivity() {
         menu.add(0, 2, 1, "Импорт данных с ПК")
         menu.add(0, 3, 2, "Обновить страницу")
         menu.add(0, 4, 3, "Настройки батареи")
+        menu.add(0, 5, 4, "Диагностика")
         return true
     }
 
@@ -202,6 +205,10 @@ class MainActivity : AppCompatActivity() {
                 openBatterySettings()
                 true
             }
+            5 -> {
+                showDiagnostics()
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }
@@ -214,8 +221,12 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------- запуск
 
     private fun startMinerService() {
-        val intent = Intent(this, MinerService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        try {
+            val intent = Intent(this, MinerService::class.java)
+            ContextCompat.startForegroundService(this, intent)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Не удалось запустить движок: ${t.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun loginAndLoad() {
@@ -225,8 +236,8 @@ class MainActivity : AppCompatActivity() {
             if (!serverUp) {
                 runOnUiThread {
                     progress.visibility = ProgressBar.GONE
-                    errorView.text = "Локальный сервер не запустился за 60 секунд.\n" +
-                        "Откройте настройки батареи и разрешите работу в фоне, затем перезапустите приложение."
+                    errorView.text = "Локальный сервер не запустился.\n" +
+                        "Откройте меню → «Диагностика»."
                     errorView.visibility = TextView.VISIBLE
                 }
                 return@Thread
@@ -262,6 +273,51 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------- настройки
+
+    private fun showDiagnostics() {
+        val textView = TextView(this).apply {
+            text = readDiagnostics()
+            setTextIsSelectable(true)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(32, 16, 32, 16)
+        }
+        val scroll = ScrollView(this).apply { addView(textView) }
+        AlertDialog.Builder(this)
+            .setTitle("Диагностика")
+            .setView(scroll)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun readDiagnostics(): String {
+        val dir = File(filesDir, "data")
+        val builder = StringBuilder()
+        try {
+            val error = File(dir, "miner-error.txt")
+            if (error.exists()) {
+                builder.appendLine("=== miner-error.txt ===")
+                builder.appendLine(error.readText().takeLast(8000))
+            }
+            val nodeLog = File(dir, "node.log")
+            if (nodeLog.exists()) {
+                builder.appendLine("=== node.log (хвост) ===")
+                builder.appendLine(nodeLog.readText().takeLast(12000))
+            }
+            val crash = File(dir, "crash.txt")
+            if (crash.exists()) {
+                builder.appendLine("=== crash.txt ===")
+                builder.appendLine(crash.readText().takeLast(8000))
+            }
+        } catch (t: Throwable) {
+            builder.appendLine("Не удалось прочитать логи: ${t.message}")
+        }
+        if (builder.isBlank()) {
+            builder.append("Логов пока нет. Движок не успел запуститься.")
+        }
+        return builder.toString()
+    }
 
     private fun showBatteryNotice() {
         AlertDialog.Builder(this)

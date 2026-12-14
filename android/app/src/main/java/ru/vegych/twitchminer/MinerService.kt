@@ -44,14 +44,21 @@ class MinerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_text)))
-        acquireLocks()
+        try {
+            createNotificationChannel()
+            startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_text)))
+            acquireLocks()
+        } catch (t: Throwable) {
+            Log.e(TAG, "startForeground failed", t)
+            writeError("Не удалось запустить foreground service: ${t.javaClass.simpleName}: ${t.message}")
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!nodeStarted) {
             nodeStarted = true
+            File(File(filesDir, "data"), "miner-error.txt").delete()
             Thread {
                 try {
                     val appDir = File(filesDir, "miner")
@@ -67,17 +74,21 @@ class MinerService : Service() {
                         arrayOf("node", File(appDir, "bootstrap.cjs").absolutePath),
                     )
                     Log.i(TAG, "Node exited with code $code")
-                    // Node в этом процессе повторно не стартует: завершаем процесс,
-                    // Android поднимет foreground service заново (START_STICKY).
-                    Thread.sleep(2000)
-                    android.os.Process.killProcess(android.os.Process.myPid())
+                    writeError("Движок Node завершился с кодом $code. Подробности — в node.log.")
+                    stopSelf()
                 } catch (t: Throwable) {
                     Log.e(TAG, "Node failed to start", t)
-                    notifyError(t.message ?: t.javaClass.simpleName)
+                    writeError(
+                        "Не удалось запустить Node: ${t.javaClass.simpleName}: ${t.message}\n\n" +
+                            t.stackTraceToString().take(4000),
+                    )
+                    stopSelf()
                 }
             }.start()
         }
-        return START_STICKY
+        // Не перезапускаем автоматически: при ошибке лучше показать её и дать
+        // пользователю нажать «Повторить запуск», чем уйти в цикл падений.
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -162,7 +173,7 @@ class MinerService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_stat_miner)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
@@ -173,21 +184,46 @@ class MinerService : Service() {
     }
 
     private fun updateNotification(text: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification(text))
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification(text))
+        } catch (t: Throwable) {
+            Log.e(TAG, "updateNotification failed", t)
+        }
+    }
+
+    private fun writeError(message: String) {
+        try {
+            val dir = File(filesDir, "data").apply { mkdirs() }
+            File(dir, "miner-error.txt").writeText(message)
+        } catch (t: Throwable) {
+            Log.e(TAG, "writeError failed", t)
+        }
+        notifyError(message.lineSequence().firstOrNull() ?: "Ошибка движка")
     }
 
     private fun notifyError(message: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(
-            NOTIFICATION_ID + 1,
-            NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Twitch Miner: ошибка")
-                .setContentText(message.take(180))
-                .setSmallIcon(R.drawable.ic_stat_miner)
-                .setAutoCancel(true)
-                .build(),
-        )
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            val openIntent = PendingIntent.getActivity(
+                this,
+                1,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            manager.notify(
+                NOTIFICATION_ID + 1,
+                NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setContentTitle("Twitch Miner: ошибка")
+                    .setContentText(message.take(180))
+                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentIntent(openIntent)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "notifyError failed", t)
+        }
     }
 
     // ----------------------------------------------------------------- locks
