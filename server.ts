@@ -36,10 +36,7 @@ import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
 import { bus, history, initHistory, log } from './server/bus';
 import { applyProxy, anyProxyChain, telegramProxyChain } from './server/proxy';
-import { checkPassword, clearCookie, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
-import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
-import { createTelegramHandlers } from './server/telegram/handlers';
 import { classifyTelegramEvent } from './server/telegram/events';
 import { normalizeLanguage } from './server/i18n';
 import { getUpdateInfo, startUpdateChecks } from './server/updates';
@@ -130,21 +127,19 @@ bus.on('event', (event: any) => {
 });
 
 // ------------------------------------------------------------------ Telegram
+// Бот только пересылает логи. Команд и Mini App больше нет.
 
-const telegramToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
-const telegramAllowedIds = (process.env.TELEGRAM_ALLOWED_IDS ?? '')
-  .split(',')
-  .map((value) => Number(value.trim()))
-  .filter((value) => Number.isFinite(value) && value > 0);
+const startupTelegram = startupConfig.telegram ?? {};
+const telegramToken =
+  process.env.TELEGRAM_BOT_TOKEN || String(startupTelegram.token ?? '').trim();
+const telegramChatId =
+  process.env.TELEGRAM_CHAT_ID || String(startupTelegram.chatId ?? '').trim();
 
 const telegramBot = new TelegramBot({
   token: telegramToken,
-  chatId: process.env.TELEGRAM_CHAT_ID,
-  allowedIds: telegramAllowedIds,
-  miniAppUrl: process.env.MINIAPP_URL,
+  chatId: telegramChatId,
   getLanguage: () => normalizeLanguage(store.readSync().minerSettings?.language),
   getProxyChain: () => telegramProxyChain(store.readSync()),
-  handlers: createTelegramHandlers({ store, miner }),
   // Панель хранит выбранные события в minerSettings.notifications.telegram.events.
   isEventEnabled: async (event: any) => {
     const config = await store.read();
@@ -162,101 +157,36 @@ if (telegramBot.enabled) {
   telegramBot.start();
   bus.on('event', (event: any) => telegramBot.notify(event));
   // В Telegram/панель эту служебную строку не отправляем — только в journal.
-  console.log(`[telegram] бот запущен${process.env.TELEGRAM_CHAT_ID ? '' : ' (без chat_id)'}`);
+  console.log(`[telegram] бот запущен${telegramChatId ? '' : ' (без chat_id)'}`);
 }
 
 // Проверка обновлений: первая через 10 секунд, дальше раз в 6 часов.
 // Если GitHub недоступен напрямую, берём первый профиль прокси аккаунтов.
 startUpdateChecks(ROOT, () => anyProxyChain(store.readSync()));
 
-// ---------------------------------------------------------------- авторизация
+// ---------------------------------------------------------------- доступ
+// Паролей, 2FA и сессий нет: панель локальная. Наружу её не отдаём —
+// запросы через Cloudflare Tunnel и любые не-localhost отклоняются.
+const localOnly = process.env.PANEL_LOCAL_ONLY !== 'false';
 
-const telegramAuthEnabled = Boolean(telegramToken);
-let lastTelegramAuthLogAt = 0;
-
-function telegramUserFrom(req: Request) {
-  if (!telegramAuthEnabled) return null;
-  return validateInitData(req.header('x-telegram-init-data') ?? undefined, telegramToken, {
-    allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
-  });
+function isLocalRequest(socket: { remoteAddress?: string }, headers: Record<string, unknown>): boolean {
+  const remote = socket.remoteAddress ?? '';
+  const loopback =
+    remote === '127.0.0.1' ||
+    remote === '::1' ||
+    remote === '::ffff:127.0.0.1';
+  const viaCloudflare = Boolean(headers['cf-ray'] || headers['cf-connecting-ip']);
+  return loopback && !viaCloudflare;
 }
 
-const browserDisabled = isBrowserDisabled();
-
-app.post('/api/auth/login', (req: Request, res: Response) => {
-  if (browserDisabled) {
-    res.status(403).json({ success: false, error: 'Вход через браузер отключён: только Telegram Mini App' });
-    return;
-  }
-  if (!isPasswordEnabled()) {
-    res.json({ success: false, error: 'Пароль не задан: панель открывается через Telegram' });
-    return;
-  }
-  if (!checkPassword(String(req.body?.password ?? ''))) {
-    res.status(401).json({ success: false, error: 'Неверный пароль' });
-    return;
-  }
-  res.setHeader('Set-Cookie', sessionCookie());
-  res.json({ success: true });
-});
-
-app.get('/api/auth/status', (req: Request, res: Response) => {
-  const initData = req.header('x-telegram-init-data') ?? undefined;
-  const telegramUser = telegramUserFrom(req);
-  const session = sessionInfo(req.headers.cookie);
-
-  if (telegramUser && session?.telegramId !== telegramUser.id) {
-    // Cookie нужен и для /ws — WebSocket не умеет передавать заголовки.
-    res.setHeader('Set-Cookie', sessionCookie(telegramUser.id));
-  }
-
-  // При выключенном браузере доверяем только сессиям из Telegram.
-  const sessionValid = Boolean(session) && (!browserDisabled || session?.telegramId !== null);
-
-  // Диагностика: если initData пришёл, но не принят — покажем причину в UI.
-  const diagnosis = initData && !telegramUser
-    ? diagnoseInitData(initData, telegramToken, {
-        allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
-      })
-    : null;
-
-  if (diagnosis && !diagnosis.ok && Date.now() - lastTelegramAuthLogAt > 60_000) {
-    lastTelegramAuthLogAt = Date.now();
-    log('warn', `Telegram initData отклонён: ${diagnosis.reason}`);
-  }
-
-  res.json({
-    success: true,
-    browserDisabled,
-    passwordRequired: isPasswordEnabled(),
-    telegramEnabled: telegramAuthEnabled,
-    initDataReceived: Boolean(initData),
-    telegramError: diagnosis?.reason ?? null,
-    authenticated:
-      Boolean(telegramUser) || sessionValid || (!browserDisabled && !isPasswordEnabled() && !telegramAuthEnabled),
-    user: telegramUser ? { id: telegramUser.id, username: telegramUser.username } : null,
-  });
-});
-
-app.post('/api/auth/logout', (_req: Request, res: Response) => {
-  res.setHeader('Set-Cookie', clearCookie());
-  res.json({ success: true });
-});
-
 app.use((req: Request, res: Response, next) => {
-  if (req.path.startsWith('/api/auth/')) return next();
-  if (req.path === '/api/health') return next();
-  if (req.path === '/api/internal/miniapp-url') return next();
-  if (!req.path.startsWith('/api/')) return next();
+  if (!localOnly) return next();
+  if (isLocalRequest(req.socket, req.headers as Record<string, unknown>)) return next();
 
-  if (telegramUserFrom(req)) return next();
-
-  const session = sessionInfo(req.headers.cookie);
-  if (session && (!browserDisabled || session.telegramId !== null)) return next();
-
-  if (!browserDisabled && !isPasswordEnabled() && !telegramAuthEnabled) return next();
-
-  res.status(401).json({ success: false, error: 'Требуется авторизация' });
+  res
+    .status(403)
+    .type('text/plain')
+    .send('Панель доступна только локально. Откройте её на этом компьютере или телефоне.');
 });
 
 const sessions = new Map<string, DeviceFlowSession & { createdAt: number }>();
@@ -274,8 +204,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Локальный endpoint для туннеля: обновляет MINIAPP_URL и кнопку бота
-// без перезапуска процесса (иначе при каждом старте дублируются логи).
+// Endpoint оставлен для совместимости со старым tunnel.sh.
+// Mini App и кнопки в боте больше нет: Telegram только пересылает логи.
 app.post('/api/internal/miniapp-url', (req: Request, res: Response) => {
   const url = String((req.body as any)?.url ?? '').trim();
   if (!/^https:\/\//i.test(url)) {
@@ -283,8 +213,7 @@ app.post('/api/internal/miniapp-url', (req: Request, res: Response) => {
     return;
   }
   process.env.MINIAPP_URL = url;
-  telegramBot.setMiniAppUrl(url);
-  res.json({ success: true, url });
+  res.json({ success: true, url, miniapp: false });
 });
 
 // ---------------------------------------------------------------- config
@@ -303,7 +232,6 @@ app.post('/api/config', async (req: Request, res: Response) => {
   try {
     const patch = req.body ?? {};
     const current = await store.read();
-    const previousLanguage = normalizeLanguage(current.minerSettings?.language);
 
     // Защита от случайной перезаписи: пустой массив аккаунтов
     // не должен стирать уже авторизованные аккаунты.
@@ -320,10 +248,6 @@ app.post('/api/config', async (req: Request, res: Response) => {
     pointsStats.setTimezone(updated.minerSettings?.timezone);
     res.json({ success: true, message: '✅ Настройки сохранены в config.json', config: updated });
     void miner.sync().then(() => miner.refreshLiveChannels());
-    // Язык мог измениться — обновляем команды и кнопку бота (только при смене языка).
-    if (normalizeLanguage(updated.minerSettings?.language) !== previousLanguage) {
-      void telegramBot.refreshCommands().catch(() => undefined);
-    }
   } catch (err) {
     fail(res, 500, `Не удалось записать config.json: ${errorMessage(err)}`);
   }
@@ -471,19 +395,6 @@ app.post('/api/twitch/device-flow/poll', async (req: Request, res: Response) => 
   } catch (err) {
     fail(res, 500, `Ошибка опроса токена: ${errorMessage(err)}`);
   }
-});
-
-/**
- * Старый эндпоинт 2FA выдавал случайный oauth-токен и рапортовал об успехе.
- * Оставлен как явный 410, чтобы старый фронт не молчал.
- */
-app.post('/api/twitch/verify-2fa', (_req: Request, res: Response) => {
-  res.status(410).json({
-    success: false,
-    error:
-      'Ввод 2FA не нужен и не поддерживается: авторизация идёт через twitch.tv/activate (device flow). ' +
-      'Этот эндпоинт удалён, потому что выдавал поддельный токен.',
-  });
 });
 
 // ---------------------------------------------------------------- каналы
@@ -1023,14 +934,11 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({
   server,
   path: '/ws',
-  // Сокет отдаёт события аккаунта — без сессии не пускаем.
+  // Панель локальная: WebSocket тоже не отдаём наружу и через Cloudflare.
   verifyClient: (info, done) => {
-    const session = sessionInfo(info.req.headers.cookie);
-    const open = !isBrowserDisabled() && !isPasswordEnabled() && !telegramAuthEnabled;
-
-    if (session && (!isBrowserDisabled() || session.telegramId !== null)) done(true);
-    else if (open) done(true);
-    else done(false, 401, 'Требуется авторизация');
+    if (!localOnly) return done(true);
+    if (isLocalRequest(info.req.socket, info.req.headers as Record<string, unknown>)) done(true);
+    else done(false, 403, 'Локальный доступ');
   },
 });
 bus.on('event', (event) => {

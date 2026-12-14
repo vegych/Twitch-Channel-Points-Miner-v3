@@ -1,8 +1,8 @@
 # Twitch Miner Panel
 
-Self-hosted Twitch Channel Points miner with a Telegram Mini App, AI-powered predictions, automatic drops, raids and watch streaks.
+Self-hosted Twitch Channel Points miner with a local web panel, AI-powered predictions, automatic drops, raids and watch streaks.
 
-This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally or on your own server, the interface is a browser/WebView panel, and Telegram can be used only for logs or as a Mini App.
+This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally, the interface is a browser/WebView panel, and Telegram only forwards logs. There are no passwords, 2FA or Mini App.
 
 ## Features
 
@@ -16,16 +16,15 @@ This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mini
   - N seconds after it opens;
   - when N% of the window remains.
 - **Plain watch order** — points descending/ascending, follow date, or random.
-- **Telegram bot** — the same log lines as the panel, event filters, `/start`, `/panel`, `/pause`, `/resume`.
-- **Mini App** — authorization by Telegram `initData`; browser login is disabled by default.
-- **Local interface** — `OPEN_BROWSER=true` opens the panel in a browser at startup; Telegram then only forwards logs.
+- **Telegram bot** — forwards log lines to your chat; no commands or buttons.
+- **Local panel** — no password or 2FA, listens on `127.0.0.1` only; requests via Cloudflare and non-localhost are blocked.
 - **No hardcoded channels** — the channel list is synchronized from your Twitch follows.
 
 ## Requirements
 
 - Linux x64 (glibc) or Windows x64.
 - A Telegram bot token and your Telegram chat id.
-- Optional: a Cloudflare account and a domain for a permanent Mini App URL.
+- Optional: an always-on PC, mini-PC or VPS for 24/7 farming.
 - Node.js is **not** required for release builds — the Linux binary and Windows `.exe` are self-contained.
 
 ## Linux quick start
@@ -51,22 +50,14 @@ Useful options:
 ```bash
 sudo bash ./install.sh \
   --dir /opt/twitch-miner \
-  --user twitch \
   --port 3000 \
   --bot-token "..." \
   --chat-id 123456789 \
-  --allowed-ids "123456789,987654321" \
-  --gemini-key "AIza..." \
-  --tunnel quick
+  --gemini-key "AIza..."
 ```
 
-After ~10 seconds the quick tunnel URL appears in `.env`:
-
-```bash
-grep MINIAPP_URL /opt/twitch-miner/.env
-```
-
-Open your bot in Telegram and press **Start**. The Mini App button uses `MINIAPP_URL`.
+The panel is local: no passwords, 2FA or Mini App. The Telegram bot only forwards logs.
+Do not expose the port. Requests via Cloudflare and non-localhost are blocked.
 
 ### Service management
 
@@ -79,69 +70,20 @@ systemctl stop twitch-miner
 
 `Restart=always`, `RestartSec=5` and `StartLimitIntervalSec=0` are set, so the miner survives crashes, SSH disconnects and reboots.
 
-## Cloudflare: quick tunnel or your own domain
-
-### Quick tunnel (default)
-
-Free `*.trycloudflare.com` URL, no account required. The address changes when the tunnel restarts, and `tunnel.sh` automatically updates `MINIAPP_URL` and restarts the panel.
-
-```bash
-sudo bash ./install.sh --tunnel quick ...
-```
-
-### Named tunnel with your domain
-
-Create a tunnel in the Cloudflare dashboard (or let the script create it), point a hostname to `http://localhost:3000`, then install with a tunnel token:
-
-```bash
-sudo bash ./install.sh --tunnel named \
-  --domain miner.example.com \
-  --tunnel-token "eyJhIjoi..."
-```
-
-Or create the tunnel, DNS record and configuration through the API:
-
-```bash
-sudo bash ./install.sh --tunnel named \
-  --domain miner.example.com \
-  --cf-api-token "CF_API_TOKEN" \
-  --cf-account-id "ACCOUNT_ID"
-```
-
-The API token needs `Account → Cloudflare Tunnel → Edit`, `Zone → DNS → Edit`, `Zone → Zone → Read`.
-
-`MINIAPP_URL` will be set to `https://miner.example.com`.
-
-### No tunnel
-
-```bash
-sudo bash ./install.sh --tunnel none ...
-```
-
-Use nginx/Caddy or your own reverse proxy with HTTPS; set `MINIAPP_URL` manually.
-
 ## Windows quick start
 
 1. Unpack `twitch-miner-windows-x64.zip`.
-2. Copy `.env.example` to `.env`. For a local interface without the Telegram Mini App:
+2. Copy `.env.example` to `.env`. For the local interface:
    ```ini
-   PANEL_BROWSER_DISABLED=false
    OPEN_BROWSER=true
-   # recommended if other users share the PC:
-   PANEL_PASSWORD=your-password
+   PANEL_LOCAL_ONLY=true
    ```
    For Telegram logs, fill in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 3. Run `twitch-miner.exe`. With `OPEN_BROWSER=true` the browser opens automatically.
 
 Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. The panel listens on `http://127.0.0.1:3000` only by default.
 
-For a public HTTPS Mini App on Windows, use Cloudflare Tunnel:
-
-```powershell
-cloudflared tunnel --url http://127.0.0.1:3000
-```
-
-Put the resulting URL into `MINIAPP_URL` and restart the exe.
+The panel is local-only: do not forward the port. Requests via Cloudflare and non-localhost are blocked.
 
 > The executable is not code-signed. Windows SmartScreen/Defender may ask for confirmation — choose “More info → Run anyway” if you trust the build.
 
@@ -160,24 +102,22 @@ A standalone APK: the same Node server runs inside the app and the UI opens in a
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Get your numeric id via [@getmyid_bot](https://t.me/getmyid_bot) (or any similar bot).
-3. Put both into `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
-4. Restart the service. The bot sets the Mini App menu button from `MINIAPP_URL`.
-5. Open the bot, press **Start**, then **Open panel**.
-
-`TELEGRAM_ALLOWED_IDS` limits who can control the bot (comma-separated). Keep it set if the bot is public.
+3. Put both into `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) or into the panel settings.
+4. Restart the service. The bot only forwards logs; there are no commands or Mini App.
 
 ## Twitch authorization
 
 The panel uses Twitch device flow:
 
-1. Open the bot → **Panel** (or the local panel if browser access is enabled).
+1. Open the local panel.
 2. Add an account and follow the device-code link.
 3. Channels are synchronized from your follows; no channel names are hardcoded.
 
 ## Security
 
 - `config.json` contains OAuth tokens; `.env` contains bot and AI keys. Both are created with owner-only permissions and are excluded from git.
-- Keep `PANEL_BROWSER_DISABLED=true` and `HOST=127.0.0.1` unless you deliberately expose the panel.
+- There are no passwords or 2FA: the panel is only accessible from `localhost`. Do not put it behind a public tunnel.
+- `PANEL_LOCAL_ONLY=false` disables the localhost guard — use it only deliberately.
 - Do not run the Python TCPM and this miner on the same account at the same time.
 - Back up `config.json` before upgrades.
 
@@ -197,13 +137,13 @@ The Linux and Windows binaries are produced with `@yao-pkg/pkg`; no Node.js runt
 ## Project layout
 
 ```
-server.ts              HTTP/WS server, REST API, Mini App auth
+server.ts              HTTP/WS server, REST API, localhost guard
 server/miner.ts        watch scheduler, streaks, predictions, raids
 server/watch.ts        player session, spade, HLS chunks
 server/drops.ts        campaigns, progress, claims
 server/twitch/         GQL, Helix, PubSub, device flow
 server/telegram/       bot, events, commands
-src/                   React panel (Mini App)
+src/                   React panel (browser/WebView UI)
 scripts/               release builds, installer, Cloudflare helpers
 ```
 
@@ -220,7 +160,7 @@ The panel, Telegram bot and key notifications support six languages:
 | `zh` | 中文 |
 | `fr` | Français |
 
-Switch the language in **Settings → language selector** (top right). The choice is stored in `config.json → minerSettings.language` and is applied to the Mini App, bot commands and event notifications without restarting the service.
+Switch the language in **Settings → language selector** (top right). The choice is stored in `config.json → minerSettings.language` and is applied to the panel and notifications without restarting the service.
 
 UI strings live in `src/i18n.ts`, server messages in `server/i18n.ts` — add a new phrase there to extend the translation.
 
@@ -266,7 +206,7 @@ Selected proxies are tried in order. If a proxy is unreachable or rejects author
 
 The global proxy in **Settings → Priority & IRC** is used by accounts without a personal binding. `PROXY_URL` in `.env` overrides the global setting. The global proxy is applied at startup; restart the service after changing it, while per-account profiles apply immediately.
 
-- Cloudflare Tunnel is a separate process and is not affected.
+- Cloudflare Tunnel is no longer used; external requests are blocked.
 - SOCKS5/VLESS are not accepted directly: run sing-box/Xray and point the field to its local HTTP inbound, e.g. `http://127.0.0.1:1081`.
 
 ## Updates
@@ -289,7 +229,7 @@ This project is an independent TypeScript implementation: no source code was cop
 | **TwitchDropsMiner** (`DevilXD/TwitchDropsMiner`) | Drop mining through one cached playback session per stream, HEAD requests for every HLS segment, choosing the lowest quality from the last playlist entry, scheduling by remaining minutes |
 | **TCPM forks/derivatives** (Timonade, mpforce1, zarmstrong — referenced in the UI) | Ideas for AI prediction hooks and analytics panels; only concepts are shown, not their code |
 
-Everything else — the Node.js backend, Telegram Mini App, AI advisor, scheduler and builds — is original.
+Everything else — the Node.js backend, Telegram log forwarding, AI advisor, scheduler and builds — is original.
 
 ## Disclaimer
 

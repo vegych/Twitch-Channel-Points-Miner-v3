@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-import QRCode from "qrcode";
-import { verifyTotp, getOtpauthUri, generateBase32Secret } from "../utils/totp";
 import { LANGUAGES, normalizeLanguage, useDomTranslation, type Language } from "../i18n";
 import {
   LayoutDashboard,
@@ -34,12 +32,10 @@ import {
   Zap,
   Key,
   ShieldAlert,
-  LogOut,
   Gift,
   FileCode2,
   Ban,
   Dices,
-  Smartphone,
   Cpu,
   ChevronDown,
   ChevronUp,
@@ -53,12 +49,6 @@ import {
   Bell,
   Edit3,
 } from "lucide-react";
-
-/**
- * Публичный демо-секрет из документации RFC/библиотек.
- * Его нельзя использовать: с ним у всех одинаковые 2FA-коды.
- */
-const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXP";
 
 interface HistoryPoint {
   date: string; // e.g. "19 Oct"
@@ -158,7 +148,7 @@ interface TwitchAccount {
   proxy: string;
   proxyBinding?: AccountProxyBinding;
   oauthToken: string; // e.g. "oauth:a1b2c3d4e5f6g7h8i9j0"
-  authMethod: "oauth" | "cookie" | "credentials" | "device";
+  authMethod: "oauth" | "cookie" | "device";
   totalPoints: number;
   pointsToday: number;
   activeChannelsCount: number;
@@ -462,123 +452,11 @@ export interface MinerSettings {
 }
 
 export const WebPanelSimulator: React.FC = () => {
-  // First Run & Protection State with localStorage + config.json Persistence
-  const [isFirstRun, setIsFirstRun] = useState<boolean>(() => {
-    try {
-      const savedPass = localStorage.getItem("twitch_miner_access_password");
-      return !savedPass;
-    } catch {
-      return true;
-    }
-  });
-
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    try {
-      const session = localStorage.getItem("twitch_miner_auth_session");
-      return session === "active";
-    } catch {
-      return false;
-    }
-  });
-
-  const [passwordInput, setPasswordInput] = useState<string>("");
-  const [twoFactorInput, setTwoFactorInput] = useState<string>("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState<boolean>(false);
-
-  // Configuration persistence state (/root/twitch-miner/config.json)
-  const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
-  const [configSaveStatus, setConfigSaveStatus] = useState<string | null>(null);
-
-  // Google Authenticator (TOTP) Secret & QR Code State
-  const [totpSecret, setTotpSecret] = useState<string>(() => {
-    // Никогда не используем публичный демо-секрет: иначе QR и коды
-    // одинаковые на всех установках. Нет сохранённого — генерируем новый.
-    try {
-      const stored = localStorage.getItem("twitch_miner_totp_secret");
-      if (stored && stored.toUpperCase() !== DEMO_TOTP_SECRET) return stored;
-    } catch {}
-    const generated = generateBase32Secret(20);
-    try {
-      localStorage.setItem("twitch_miner_totp_secret", generated);
-    } catch {}
-    return generated;
-  });
-  const [qrDataUrl, setQrDataUrl] = useState<string>("");
-  const [isVerifying2FA, setIsVerifying2FA] = useState<boolean>(false);
-
-  // Initial Password & 2FA Setup State
-  const [setupPassword, setSetupPassword] = useState<string>("");
-  const [setupPasswordConfirm, setSetupPasswordConfirm] = useState<string>("");
-  const [setup2FACode, setSetup2FACode] = useState<string>("");
-
-  // Active Security Settings (2FA is optional by user choice)
-  const [accessPassword, setAccessPassword] = useState<string>(() => {
-    try {
-      return localStorage.getItem("twitch_miner_access_password") || "";
-    } catch {
-      return "";
-    }
-  });
-  const [require2FA, setRequire2FA] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("twitch_miner_require_2fa") === "true";
-    } catch {
-      return false;
-    }
-  });
-  const [settingsTesting2FACode, setSettingsTesting2FACode] = useState<string>("");
-  const [settings2FATestResult, setSettings2FATestResult] = useState<{ success: boolean; message: string } | null>(null);
-
-  // Dynamic QR Code generation for Google Authenticator / 2FA app
-  useEffect(() => {
-    let active = true;
-    const generateQr = async () => {
-      try {
-        const uri = getOtpauthUri(totpSecret, "admin", "TwitchMiner");
-        const url = await QRCode.toDataURL(uri, {
-          width: 200,
-          margin: 1,
-          color: { dark: "#000000", light: "#ffffff" },
-          errorCorrectionLevel: "M",
-        });
-        if (active) setQrDataUrl(url);
-      } catch (e) {
-        console.error("QR Code generation error:", e);
-      }
-    };
-    generateQr();
-    return () => {
-      active = false;
-    };
-  }, [totpSecret]);
-
-  // Живой 6-значный код в панели не показываем: он должен быть только
-  // в приложении-аутентификаторе. Панель лишь проверяет введённый код.
-
-  /** Новый случайный секрет: QR и все будущие коды становятся другими. */
-  const handleRegenerateTotp = () => {
-    const next = generateBase32Secret(20);
-    setTotpSecret(next);
-    try {
-      localStorage.setItem("twitch_miner_totp_secret", next);
-    } catch {}
-    setSetup2FACode("");
-    setSettingsTesting2FACode("");
-    setSettings2FATestResult(null);
-    // Если пароль уже настроен — сразу сохраняем новый секрет на сервере,
-    // чтобы после перезагрузки страницы старый QR не вернулся.
-    if (accessPassword) {
-      void saveConfigToServer({
-        security: { masterPassword: accessPassword, require2FA, totpSecret: next },
-      });
-    }
-    notifyHotReload("Сгенерирован новый 2FA-ключ. Отсканируйте QR-код заново.");
-  };
-
   // Hot-Reload Live API Sync state
   const [hotReloadActive] = useState<boolean>(true);
   const [liveSyncMessage, setLiveSyncMessage] = useState<string | null>(null);
+  const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
+  const [configSaveStatus, setConfigSaveStatus] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<{
     current?: string;
     latest?: string | null;
@@ -657,7 +535,7 @@ export const WebPanelSimulator: React.FC = () => {
 
   // Active Tab inside panel
   const [activeSettingsSection, setActiveSettingsSection] = useState<
-    "accounts" | "priority" | "betting" | "ssl" | "blacklist" | "antidetect" | "telegram" | "security" | "script"
+    "accounts" | "priority" | "betting" | "ssl" | "blacklist" | "antidetect" | "telegram" | "script"
   >("accounts");
 
   // Canonical Twitch Miner Original Settings (Priority, IRC Presence, Streamer Automation)
@@ -942,17 +820,9 @@ export const WebPanelSimulator: React.FC = () => {
 
   const [newBlacklistName, setNewBlacklistName] = useState<string>("");
   // New Account Twitch Authentication Modal State
-  const [newAccAuthMethod, setNewAccAuthMethod] = useState<"device" | "cookie" | "oauth" | "credentials">("device");
+  const [newAccAuthMethod, setNewAccAuthMethod] = useState<"device" | "cookie" | "oauth">("device");
   const [newAccToken, setNewAccToken] = useState<string>("");
-  const [newAccPassword, setNewAccPassword] = useState<string>("");
-  const [newAccTwitch2FA, setNewAccTwitch2FA] = useState<string>("");
   const [newAccFollowsInput, setNewAccFollowsInput] = useState<string>("");
-  const [isVerifyingTwitch2FA] = useState<boolean>(false);
-  const [twitch2FAVerificationResult, setTwitch2FAVerificationResult] = useState<{
-    success: boolean;
-    message: string;
-    oauthToken?: string;
-  } | null>(null);
   const [showTokenInModal, setShowTokenInModal] = useState<boolean>(false);
   const [showTokenInCard, setShowTokenInCard] = useState<Record<string, boolean>>({});
   const [editingTokenAccId, setEditingTokenAccId] = useState<string | null>(null);
@@ -1336,39 +1206,6 @@ export const WebPanelSimulator: React.FC = () => {
         const data = await res.json();
         if (data.success && data.config) {
           const cfg = data.config;
-          if (cfg.security && cfg.security.masterPassword && cfg.security.masterPassword.trim().length > 0) {
-            setAccessPassword(cfg.security.masterPassword);
-            setRequire2FA(Boolean(cfg.security.require2FA));
-            // Старый публичный демо-секрет заменяем случайным: иначе
-            // у всех установок одинаковые QR и 2FA-коды.
-            const storedTotp = String(cfg.security.totpSecret || "").toUpperCase();
-            const nextTotp =
-              storedTotp && storedTotp !== DEMO_TOTP_SECRET ? storedTotp : generateBase32Secret(20);
-            setTotpSecret(nextTotp);
-            if (storedTotp !== nextTotp) {
-              // Демо-секрет или пустое значение: фиксируем новый сразу,
-              // иначе при каждом открытии панели QR менялся бы снова.
-              void saveConfigToServer({
-                security: {
-                  masterPassword: cfg.security.masterPassword,
-                  require2FA: Boolean(cfg.security.require2FA),
-                  totpSecret: nextTotp,
-                },
-              });
-            }
-            setIsFirstRun(false);
-            try {
-              localStorage.setItem("twitch_miner_access_password", cfg.security.masterPassword);
-              localStorage.setItem("twitch_miner_require_2fa", String(cfg.security.require2FA));
-              localStorage.setItem("twitch_miner_totp_secret", nextTotp);
-            } catch {}
-          } else {
-            const localPass = localStorage.getItem("twitch_miner_access_password");
-            if (!localPass) {
-              setIsFirstRun(true);
-            }
-          }
-
           if (Array.isArray(cfg.accounts) && cfg.accounts.length > 0) {
             const sanitized = cfg.accounts.map((a: TwitchAccount) => sanitizeAndSortAccount(a));
             setAccounts(sanitized);
@@ -1425,11 +1262,6 @@ export const WebPanelSimulator: React.FC = () => {
     setConfigSaveStatus(null);
     try {
       const payload = patch || {
-        security: {
-          masterPassword: accessPassword,
-          require2FA,
-          totpSecret,
-        },
         accounts,
         antiDetect: antiDetectConfig,
         telegram: {
@@ -1461,16 +1293,6 @@ export const WebPanelSimulator: React.FC = () => {
     } finally {
       setIsSavingConfig(false);
     }
-  };
-
-  // Авторизация Twitch идёт ТОЛЬКО через twitch.tv/activate (device flow).
-  // Прежний обработчик отправлял код на сервер, который выдавал случайный токен.
-  const handleVerifyTwitch2FACode = async () => {
-    setTwitch2FAVerificationResult({
-      success: false,
-      message:
-        "ℹ️ Ввод кода 2FA больше не используется: нажмите «Войти через Twitch», введите код на twitch.tv/activate — токен придёт от Twitch.",
-    });
   };
 
   // Handler for Telegram Interactive Commands & Inline Buttons
@@ -1542,141 +1364,6 @@ export const WebPanelSimulator: React.FC = () => {
     setTimeout(() => setLiveSyncMessage(null), 3000);
   };
 
-  const handleFirstTimeSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-
-    if (!setupPassword.trim()) {
-      setAuthError("Введите новый пароль для панели!");
-      return;
-    }
-    if (setupPassword !== setupPasswordConfirm) {
-      setAuthError("Пароли не совпадают!");
-      return;
-    }
-
-    if (require2FA) {
-      if (!setup2FACode.trim()) {
-        setAuthError("Введите 6-значный код из Google Authenticator для подтверждения привязки!");
-        return;
-      }
-      setIsVerifying2FA(true);
-      const is2FAValid = await verifyTotp(setup2FACode, totpSecret, 1);
-      setIsVerifying2FA(false);
-
-      if (!is2FAValid) {
-        setAuthError(
-          "Неверный 6-значный код 2FA из Google Authenticator! Проверьте время на телефоне и введите актуальный код из приложения."
-        );
-        return;
-      }
-    }
-
-    const pass = setupPassword.trim();
-    setAccessPassword(pass);
-    setIsFirstRun(false);
-    setIsAuthenticated(true);
-    setSetupPassword("");
-    setSetupPasswordConfirm("");
-    setSetup2FACode("");
-
-    try {
-      localStorage.setItem("twitch_miner_access_password", pass);
-      localStorage.setItem("twitch_miner_require_2fa", require2FA ? "true" : "false");
-      localStorage.setItem("twitch_miner_totp_secret", totpSecret);
-      localStorage.setItem("twitch_miner_auth_session", "active");
-    } catch {}
-
-    saveConfigToServer({
-      security: {
-        masterPassword: pass,
-        require2FA,
-        totpSecret,
-      },
-    });
-
-    notifyHotReload(
-      require2FA
-        ? "🔒 Мастер-пароль и Google Authenticator 2FA сохранены в config.json!"
-        : "🔒 Мастер-пароль сохранен в config.json! (Вход без 2FA)"
-    );
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-
-    let validPass = accessPassword;
-    if (!validPass) {
-      try {
-        const res = await fetch("/api/config");
-        const data = await res.json();
-        if (data?.config?.security?.masterPassword) {
-          validPass = data.config.security.masterPassword;
-          setAccessPassword(validPass);
-        }
-      } catch {}
-    }
-
-    const isPassValid = validPass && passwordInput.trim() === validPass.trim();
-    if (!isPassValid) {
-      setAuthError("Неверный мастер-пароль панели!");
-      return;
-    }
-
-    if (require2FA) {
-      if (!twoFactorInput.trim()) {
-        setAuthError("Введите 6-значный код из приложения Google Authenticator!");
-        return;
-      }
-      setIsVerifying2FA(true);
-      const is2FAValid = await verifyTotp(twoFactorInput, totpSecret, 1);
-      setIsVerifying2FA(false);
-
-      if (!is2FAValid) {
-        setAuthError(
-          "Неверный код Google Authenticator! Проверьте актуальный 6-значный код в приложении на телефоне."
-        );
-        return;
-      }
-    }
-
-    setIsAuthenticated(true);
-    setPasswordInput("");
-    setTwoFactorInput("");
-    try {
-      localStorage.setItem("twitch_miner_auth_session", "active");
-      if (validPass) localStorage.setItem("twitch_miner_access_password", validPass);
-    } catch {}
-  };
-
-  const handleTestSettings2FACode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSettings2FATestResult(null);
-    if (!settingsTesting2FACode.trim()) return;
-
-    const isValid = await verifyTotp(settingsTesting2FACode, totpSecret, 1);
-    if (isValid) {
-      setSettings2FATestResult({
-        success: true,
-        message: "✅ Отлично! Код из приложения успешно совпал. Синхронизация 2FA работает безупречно.",
-      });
-    } else {
-      setSettings2FATestResult({
-        success: false,
-        message: "❌ Код не совпал. Убедитесь, что вы сканировали правильный QR-код и время на смартфоне выставлено автоматически (по сети).",
-      });
-    }
-  };
-
-  const handleLogout = () => {
-    try {
-      localStorage.removeItem("twitch_miner_auth_session");
-    } catch {}
-    setIsAuthenticated(false);
-    notifyHotReload("Сессия завершена. Вы вышли из панели управления.");
-  };
-
   const handleToggleAccountStatus = (accId: string) => {
     const target = accounts.find((a) => a.id === accId);
     if (!target) return;
@@ -1725,11 +1412,6 @@ export const WebPanelSimulator: React.FC = () => {
     const tokenLooksReal = /^oauth:[A-Za-z0-9]{25,}$/.test(generatedToken);
 
     if (!tokenLooksReal) {
-      setTwitch2FAVerificationResult({
-        success: false,
-        message:
-          "❌ Нет OAuth-токена. Нажмите «Войти через Twitch» (device flow) или вставьте настоящий токен в поле OAuth Token.",
-      });
       setFarmingLogsHistory((prev) => [
         {
           id: `log-add-${Date.now()}`,
@@ -1872,10 +1554,7 @@ export const WebPanelSimulator: React.FC = () => {
     setNewAccUsername("");
     setNewAccProxy("");
     setNewAccToken("");
-    setNewAccPassword("");
-    setNewAccTwitch2FA("");
     setNewAccFollowsInput("");
-    setTwitch2FAVerificationResult(null);
     setShowAddAccountModal(false);
 
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -2599,291 +2278,6 @@ export const WebPanelSimulator: React.FC = () => {
   };
 
 
-  // 1A. FIRST-RUN SETUP SCREEN (OPTIONAL 2FA & PASSWORD)
-  if (isFirstRun && !isAuthenticated) {
-    return (
-      <div className="max-w-xl mx-auto py-10 px-4 space-y-6 text-slate-200">
-        <div className="rounded-2xl bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 border border-purple-500/50 p-6 md:p-8 shadow-2xl relative overflow-hidden space-y-6">
-          <div className="text-center space-y-3">
-            <div className="w-16 h-16 rounded-2xl bg-purple-600/20 border border-purple-400/40 flex items-center justify-center mx-auto shadow-inner">
-              <ShieldCheck className="w-8 h-8 text-purple-400" />
-            </div>
-            <div>
-              <span className="px-3 py-1 rounded-full text-[10px] font-mono font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                🔒 Безопасность и Доступ
-              </span>
-              <h3 className="text-2xl font-extrabold text-white mt-2">
-                Первоначальная настройка панели
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Создайте мастер-пароль администратора и настройте двухфакторную аутентификацию (по желанию)
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleFirstTimeSetup} className="space-y-5 text-xs">
-            <div>
-              <label className="text-slate-300 block mb-1.5 font-bold flex items-center gap-1.5">
-                <Key className="w-3.5 h-3.5 text-purple-400" />
-                <span>Новый мастер-пароль панели:</span>
-              </label>
-              <input
-                type="password"
-                placeholder="Придумайте надежный пароль"
-                value={setupPassword}
-                onChange={(e) => setSetupPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-white font-mono text-xs focus:border-purple-500 focus:outline-none"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="text-slate-300 block mb-1.5 font-bold flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-purple-400" />
-                <span>Подтверждение пароля:</span>
-              </label>
-              <input
-                type="password"
-                placeholder="Повторите пароль"
-                value={setupPasswordConfirm}
-                onChange={(e) => setSetupPasswordConfirm(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-white font-mono text-xs focus:border-purple-500 focus:outline-none"
-                required
-              />
-            </div>
-
-            {/* 2FA Optional Toggle & Setup Block */}
-            <div className="p-4 rounded-xl bg-slate-950 border border-purple-900/60 space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={require2FA}
-                    onChange={(e) => setRequire2FA(e.target.checked)}
-                    className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 bg-slate-900 border-slate-700 cursor-pointer"
-                  />
-                  <span className="font-bold text-white flex items-center gap-1.5 text-xs">
-                    <Smartphone className="w-4 h-4 text-purple-400" />
-                    Защита Google Authenticator (2FA)
-                  </span>
-                </label>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                    require2FA
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                      : "bg-slate-800 text-slate-400 border border-slate-700"
-                  }`}
-                >
-                  {require2FA ? "ВКЛЮЧЕНА" : "ОТКЛЮЧЕНА (ПО ЖЕЛАНИЮ)"}
-                </span>
-              </div>
-
-              {require2FA ? (
-                <div className="space-y-4 pt-1">
-                  <div className="flex flex-col sm:flex-row items-center gap-4">
-                    {/* Real Scannable QR Code */}
-                    <div className="bg-white p-2.5 rounded-xl flex flex-col items-center justify-center shrink-0 shadow-lg border border-slate-300">
-                      {qrDataUrl ? (
-                        <img
-                          src={qrDataUrl}
-                          alt="Google Authenticator QR Code"
-                          className="w-28 h-28 object-contain rounded"
-                        />
-                      ) : (
-                        <div className="w-28 h-28 flex items-center justify-center text-slate-500 text-[10px] font-mono">
-                          Генерация QR...
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-2.5 text-slate-300 text-xs flex-1">
-                      <p className="text-[11px] text-slate-300 leading-relaxed">
-                        1. Отсканируйте этот QR-код в мобильном приложении <strong>Google Authenticator</strong>, <strong>2FAS</strong> или <strong>Яндекс Ключ</strong>.
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        2. Или введите секретный ключ вручную:
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <code className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-purple-300 font-bold text-xs flex-1 tracking-wider select-all">
-                          {totpSecret}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(totpSecret);
-                            setCopiedTotpSecret(true);
-                            setTimeout(() => setCopiedTotpSecret(false), 2000);
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                          title="Скопировать ключ"
-                        >
-                          {copiedTotpSecret ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRegenerateTotp}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                          title="Сгенерировать новый секретный ключ"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 text-purple-300" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-bold text-[11px]">
-                      Введите 6-значный код из Google Authenticator для подтверждения:
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="000 000"
-                      value={setup2FACode}
-                      onChange={(e) => setSetup2FACode(e.target.value.replace(/\D/g, ""))}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-white font-mono text-center text-base font-bold tracking-widest focus:border-purple-500 focus:outline-none"
-                      required={require2FA}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 space-y-1">
-                  <p className="font-semibold text-slate-300 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>2FA выключена — вход будет осуществляться только по паролю.</span>
-                  </p>
-                  <p>
-                    Вы сможете включить двухфакторную аутентификацию в любой момент позже в разделе настроек панели.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {authError && (
-              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{authError}</span>
-              </div>
-            )}
-
-            <div className="space-y-2 pt-1">
-              <button
-                type="submit"
-                disabled={isVerifying2FA}
-                className="w-full py-3.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-900/40 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>
-                  {isVerifying2FA
-                    ? "Проверка 2FA..."
-                    : require2FA
-                    ? "Подтвердить 2FA и войти в панель"
-                    : "Создать пароль и войти в панель"}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  // 1B. REGULAR AUTH SCREEN
-  if (!isAuthenticated) {
-    return (
-      <div className="max-w-xl mx-auto py-12 px-4 space-y-6 text-slate-200">
-        <div className="rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 border border-purple-500/40 p-6 md:p-8 shadow-2xl relative overflow-hidden space-y-6">
-          <div className="text-center space-y-3">
-            <div className="w-16 h-16 rounded-2xl bg-purple-600/20 border border-purple-400/40 flex items-center justify-center mx-auto shadow-inner">
-              <Lock className="w-8 h-8 text-purple-400" />
-            </div>
-            <div>
-              <span className="px-3 py-1 rounded-full text-[10px] font-mono font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                {require2FA ? "Google Authenticator 2FA Защита" : "🔐 Защита Мастер-Паролем"}
-              </span>
-              <h3 className="text-2xl font-extrabold text-white mt-2">
-                Вход в Веб-Панель Управления
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">
-                {require2FA
-                  ? "Введите ваш Пароль Администратора и 6-значный код из Google Authenticator"
-                  : "Введите ваш Пароль Администратора для доступа к управлению"}
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4 text-xs">
-            <div>
-              <label className="text-slate-300 block mb-1.5 font-bold flex items-center gap-1.5">
-                <Key className="w-3.5 h-3.5 text-purple-400" />
-                <span>Пароль Администратора:</span>
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Введите ваш пароль"
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 pr-10 text-white font-mono text-xs focus:border-purple-500 focus:outline-none"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            {require2FA && (
-              <div>
-                <label className="text-slate-300 font-bold flex items-center gap-1.5 mb-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Google Authenticator (6-значный 2FA код):</span>
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="000 000"
-                  value={twoFactorInput}
-                  onChange={(e) => setTwoFactorInput(e.target.value.replace(/\D/g, ""))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-white font-mono text-center text-base font-bold tracking-widest focus:border-purple-500 focus:outline-none"
-                  required
-                />
-              </div>
-            )}
-
-            {authError && (
-              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>{authError}</span>
-              </div>
-            )}
-
-            <div className="space-y-2 pt-1">
-              <button
-                type="submit"
-                disabled={isVerifying2FA}
-                className="w-full py-3.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-900/40 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <Unlock className="w-4 h-4" />
-                <span>{isVerifying2FA ? "Проверка 2FA..." : "Войти в Панель управления"}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
   // Account History Point Calculations (Safe for empty accounts)
   // 2. MAIN PANEL SCREEN
   return (
@@ -2944,13 +2338,6 @@ export const WebPanelSimulator: React.FC = () => {
               ))}
             </div>
 
-            <button
-              onClick={handleLogout}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 border border-slate-700 transition-colors cursor-pointer"
-              title="Заблокировать / Выйти из панели"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
@@ -3945,7 +3332,7 @@ export const WebPanelSimulator: React.FC = () => {
                     <span>Центр управления настройками и ИИ</span>
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    Управление мульти-аккаунтами, ИИ движком, блок-листом и 2FA
+                    Управление мульти-аккаунтами, ИИ движком, блок-листом и прокси
                   </p>
                 </div>
 
@@ -3974,7 +3361,6 @@ export const WebPanelSimulator: React.FC = () => {
                   { id: "blacklist", label: "🚫 Блок-Лист" },
                   { id: "antidetect", label: "⏱️ Anti-Detect" },
                   { id: "telegram", label: "🤖 Telegram" },
-                  { id: "security", label: "🔑 Google Auth 2FA" },
                 ].map((sec) => (
                   <button
                     key={sec.id}
@@ -4004,7 +3390,7 @@ export const WebPanelSimulator: React.FC = () => {
                       </code>
                     </div>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Мастер-пароль, 2FA, Twitch аккаунты, прокси и настройки ставок сохраняются в <code>config.json</code> на диске. При обновлении скриптов ваши настройки не сбросятся.
+                      Аккаунты, прокси и настройки ставок сохраняются в <code>config.json</code> на диске. При обновлении скриптов ваши настройки не сбросятся.
                     </p>
                   </div>
                 </div>
@@ -5979,222 +5365,7 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               )}
 
-              {/* SECTION 6: GOOGLE AUTHENTICATOR 2FA & SECURITY */}
-              {activeSettingsSection === "security" && (
-                <div className="space-y-6 bg-slate-900/80 border border-slate-800 p-6 rounded-xl">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-800 gap-2">
-                    <div>
-                      <h4 className="font-bold text-white text-base flex items-center gap-2">
-                        <Smartphone className="w-5 h-5 text-purple-400" />
-                        <span>Безопасность: Google Authenticator (2FA) & Пароль</span>
-                      </h4>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Настройка мастер-пароля и двухфакторной аутентификации (TOTP)
-                      </p>
-                    </div>
-                    <span
-                      className={`self-start sm:self-auto px-3 py-1 rounded-full text-[10px] font-mono font-bold border ${
-                        require2FA
-                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                          : "bg-slate-800 text-slate-400 border-slate-700"
-                      }`}
-                    >
-                      {require2FA ? "🟢 2FA ВКЛЮЧЕНА" : "⚪ 2FA ОТКЛЮЧЕНА (ПО ЖЕЛАНИЮ)"}
-                    </span>
-                  </div>
 
-                  <div className="space-y-6 text-xs">
-                    {/* Master Password Setting */}
-                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                      <h5 className="font-bold text-white text-xs flex items-center gap-2">
-                        <Key className="w-4 h-4 text-purple-400" />
-                        <span>Мастер-Пароль панели</span>
-                      </h5>
-                      <div>
-                        <label className="text-slate-400 block mb-1">
-                          Текущий пароль администратора:
-                        </label>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={accessPassword}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setAccessPassword(val);
-                              try {
-                                localStorage.setItem("twitch_miner_access_password", val);
-                              } catch {}
-                            }}
-                            className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white font-mono focus:border-purple-500 focus:outline-none"
-                            placeholder="Введите мастер-пароль"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              try {
-                                localStorage.setItem("twitch_miner_access_password", accessPassword);
-                              } catch {}
-                              notifyHotReload("Мастер-пароль сохранен");
-                            }}
-                            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-lg cursor-pointer shrink-0"
-                          >
-                            Сохранить
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 2FA Toggle & Management */}
-                    <div className="p-4 rounded-xl bg-slate-950 border border-purple-900/40 space-y-4">
-                      <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={require2FA}
-                            onChange={(e) => {
-                              const nextVal = e.target.checked;
-                              setRequire2FA(nextVal);
-                              try {
-                                localStorage.setItem("twitch_miner_require_2fa", nextVal ? "true" : "false");
-                              } catch {}
-                              notifyHotReload(
-                                nextVal
-                                  ? "🟢 2FA Google Authenticator включена!"
-                                  : "⚪ 2FA Google Authenticator отключена (вход только по паролю)"
-                              );
-                            }}
-                            className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 bg-slate-900 border-slate-700 cursor-pointer"
-                          />
-                          <div>
-                            <span className="font-bold text-white block">
-                              Требовать 6-значный код Google Authenticator при входе
-                            </span>
-                            <span className="text-[11px] text-slate-400">
-                              Вы можете включить или отключить 2FA в любой момент по вашему желанию
-                            </span>
-                          </div>
-                        </label>
-                      </div>
-
-                      {require2FA ? (
-                        <div className="pt-3 border-t border-slate-800/80 space-y-4">
-                          <div className="flex flex-col md:flex-row items-center gap-5">
-                            {/* Real QR Code */}
-                            <div className="bg-white p-3 rounded-xl flex flex-col items-center justify-center shrink-0 shadow-lg border border-slate-300">
-                              {qrDataUrl ? (
-                                <img
-                                  src={qrDataUrl}
-                                  alt="Google Authenticator QR Code"
-                                  className="w-32 h-32 object-contain rounded"
-                                />
-                              ) : (
-                                <div className="w-32 h-32 flex items-center justify-center text-slate-500 text-[10px] font-mono">
-                                  Генерация QR...
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="space-y-2 text-slate-300 text-xs flex-1 w-full">
-                              <p className="text-[11px] text-slate-300 font-semibold">
-                                Отсканируйте этот QR-код в приложении Google Authenticator:
-                              </p>
-                              <div className="space-y-1">
-                                <label className="text-[10px] text-slate-400">
-                                  Секретный ключ (Base32):
-                                </label>
-                                <div className="flex items-center gap-2">
-                                  <code className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-purple-300 font-bold text-xs flex-1 tracking-wider select-all">
-                                    {totpSecret}
-                                  </code>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      navigator.clipboard.writeText(totpSecret);
-                                      setCopiedTotpSecret(true);
-                                      setTimeout(() => setCopiedTotpSecret(false), 2000);
-                                    }}
-                                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                                    title="Скопировать секрет"
-                                  >
-                                    {copiedTotpSecret ? (
-                                      <Check className="w-4 h-4 text-emerald-400" />
-                                    ) : (
-                                      <Copy className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={handleRegenerateTotp}
-                                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-300 cursor-pointer flex items-center gap-1 font-mono text-[11px]"
-                                    title="Сгенерировать новый секретный ключ"
-                                  >
-                                    <RotateCcw className="w-4 h-4" />
-                                    <span>Новый ключ</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Live 2FA Code Testing Section */}
-                          <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
-                            <h6 className="font-bold text-white text-xs flex items-center gap-1.5">
-                              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                              <span>Проверка работы Google Authenticator:</span>
-                            </h6>
-                            <p className="text-[11px] text-slate-400">
-                              Введите 6 цифр из приложения на смартфоне, чтобы проверить точность синхронизации:
-                            </p>
-                            <form onSubmit={handleTestSettings2FACode} className="flex gap-2">
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={6}
-                                placeholder="000 000"
-                                value={settingsTesting2FACode}
-                                onChange={(e) =>
-                                  setSettingsTesting2FACode(e.target.value.replace(/\D/g, ""))
-                                }
-                                className="w-36 bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono text-center tracking-widest text-sm font-bold focus:border-purple-500 focus:outline-none"
-                              />
-                              <button
-                                type="submit"
-                                className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-lg cursor-pointer"
-                              >
-                                Проверить код
-                              </button>
-                            </form>
-
-                            {settings2FATestResult && (
-                              <div
-                                className={`p-2.5 rounded-lg text-xs flex items-center gap-2 ${
-                                  settings2FATestResult.success
-                                    ? "bg-emerald-950/60 border border-emerald-800 text-emerald-300"
-                                    : "bg-rose-950/60 border border-rose-800 text-rose-300"
-                                }`}
-                              >
-                                {settings2FATestResult.success ? (
-                                  <Check className="w-4 h-4 shrink-0 text-emerald-400" />
-                                ) : (
-                                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                                )}
-                                <span>{settings2FATestResult.message}</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-slate-500 shrink-0" />
-                          <span>
-                            2FA сейчас выключена. Для входа в панель требуется только мастер-пароль. Вы можете включить ее флажком выше в любой момент.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
 
             </div>
           )}
@@ -6272,17 +5443,6 @@ export const WebPanelSimulator: React.FC = () => {
                     🔑 OAuth Token
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setNewAccAuthMethod("credentials")}
-                    className={`p-2 rounded-xl text-[11px] font-bold border transition-all text-center cursor-pointer ${
-                      newAccAuthMethod === "credentials"
-                        ? "bg-purple-600 text-white border-purple-400 shadow"
-                        : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
-                    }`}
-                  >
-                    👤 Логин / Пароль
-                  </button>
                 </div>
               </div>
 
@@ -6295,7 +5455,7 @@ export const WebPanelSimulator: React.FC = () => {
                       <span>Вход по коду устройства (как в оригинале скрипта)</span>
                     </div>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                      Без пароля и 2FA
+                      Без пароля
                     </span>
                   </div>
 
@@ -6389,7 +5549,7 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               )}
 
-              {/* Username field (only needed for cookie/oauth/credentials) */}
+              {/* Username field (only needed for cookie/oauth) */}
               {newAccAuthMethod !== "device" && (
                 <div>
                   <label className="text-slate-200 block mb-1 font-bold">
@@ -6465,88 +5625,6 @@ export const WebPanelSimulator: React.FC = () => {
                   <p className="text-[10px] text-slate-400">
                     Откройте twitch.tv → F12 → Application → Cookies → Скопируйте значение 'auth_token'.
                   </p>
-                </div>
-              )}
-
-              {newAccAuthMethod === "credentials" && (
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-slate-200 font-bold block mb-1">
-                      Пароль от аккаунта Twitch:
-                    </label>
-                    <input
-                      type="password"
-                      placeholder="Пароль Twitch"
-                      value={newAccPassword}
-                      onChange={(e) => setNewAccPassword(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white font-mono text-xs focus:border-purple-500 focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Twitch 2FA Code Input & Verification */}
-                  <div className="p-3.5 rounded-xl bg-purple-950/40 border border-purple-700/60 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-slate-200 font-bold flex items-center gap-1.5 text-xs">
-                        <Smartphone className="w-4 h-4 text-purple-400" />
-                        <span>Код 2FA Twitch (из SMS / Почты / Authenticator):</span>
-                      </label>
-                      <span className="text-[10px] font-mono text-purple-300 bg-purple-900/60 px-2 py-0.5 rounded border border-purple-700/50">
-                        Twitch 2FA
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        maxLength={6}
-                        placeholder="Например: 482910"
-                        value={newAccTwitch2FA}
-                        onChange={(e) => setNewAccTwitch2FA(e.target.value.replace(/\D/g, ""))}
-                        className="w-36 bg-slate-950 border border-purple-500/60 rounded-xl p-2.5 text-white font-mono text-center text-sm font-bold tracking-widest focus:border-purple-400 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleVerifyTwitch2FACode}
-                        disabled={isVerifyingTwitch2FA || !newAccTwitch2FA.trim()}
-                        className="flex-1 py-2.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{isVerifyingTwitch2FA ? "Проверка в Twitch..." : "⚡ Проверить 2FA код Twitch"}</span>
-                      </button>
-                    </div>
-
-                    {twitch2FAVerificationResult && (
-                      <div
-                        className={`p-2.5 rounded-lg text-[11px] font-medium flex items-center gap-2 ${
-                          twitch2FAVerificationResult.success
-                            ? "bg-emerald-950/70 border border-emerald-700 text-emerald-300"
-                            : "bg-rose-950/70 border border-rose-700 text-rose-300"
-                        }`}
-                      >
-                        {twitch2FAVerificationResult.success ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        ) : (
-                          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                        )}
-                        <span>{twitch2FAVerificationResult.message}</span>
-                      </div>
-                    )}
-
-                    <p className="text-[10px] text-purple-300/80 leading-relaxed">
-                      💡 При входе в Twitch с нового IP/сервера Twitch отправляет проверочный 6-значный код на вашу почту или SMS. Введите его для моментальной привязки сессии.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-800/50 text-[11px] text-amber-200 space-y-1">
-                    <p className="font-bold flex items-center gap-1 text-amber-300">
-                      ⚠️ Как работает вход по Логину и Паролю:
-                    </p>
-                    <p className="text-[10px] text-amber-200/90 leading-relaxed">
-                      1. Скрипт отправляет логин и пароль в Twitch API.<br />
-                      2. Если на аккаунте включен 2FA или Twitch выдает запрос подтверждения устройства, введите полученный 6-значный код выше.<br />
-                      <strong>💡 Совет:</strong> Чтобы обойти капчи и 2FA на 100%, вы также можете использовать вкладку 🔑 <strong>OAuth Token</strong> или 🍪 <strong>Cookie auth_token</strong>.
-                    </p>
-                  </div>
                 </div>
               )}
 

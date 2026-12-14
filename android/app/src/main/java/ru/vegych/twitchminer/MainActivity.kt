@@ -16,7 +16,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
-import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -32,7 +31,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -116,9 +114,6 @@ class MainActivity : AppCompatActivity() {
         )
         setContentView(root)
 
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -185,7 +180,6 @@ class MainActivity : AppCompatActivity() {
         menu.add(0, 2, 1, "Импорт данных с ПК")
         menu.add(0, 3, 2, "Обновить страницу")
         menu.add(0, 4, 3, "Настройки батареи")
-        menu.add(0, 5, 4, "Пароль локальной панели")
         return true
     }
 
@@ -206,18 +200,6 @@ class MainActivity : AppCompatActivity() {
             }
             4 -> {
                 openBatterySettings()
-                true
-            }
-            5 -> {
-                val password = prefs.getString(MinerService.KEY_PANEL_PASSWORD, "").orEmpty()
-                AlertDialog.Builder(this)
-                    .setTitle("Пароль локальной панели")
-                    .setMessage(
-                        if (password.isBlank()) "Пароль ещё не создан. Запустите фарм и откройте меню снова."
-                        else "Если интерфейс просит пароль, введите:\n\n$password",
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
                 true
             }
             else -> super.onOptionsItemSelected(item)
@@ -250,16 +232,6 @@ class MainActivity : AppCompatActivity() {
                 return@Thread
             }
 
-            val password = prefs.getString(MinerService.KEY_PANEL_PASSWORD, "").orEmpty()
-            if (password.isNotBlank()) {
-                val cookie = login(password)
-                if (cookie != null) {
-                    runOnUiThread {
-                        CookieManager.getInstance().setCookie(baseUrl, cookie)
-                        CookieManager.getInstance().flush()
-                    }
-                }
-            }
             runOnUiThread {
                 loadedOnce = true
                 loadAttempts = 0
@@ -283,31 +255,6 @@ class MainActivity : AppCompatActivity() {
             Thread.sleep(500)
         }
         return false
-    }
-
-    private fun login(password: String): String? {
-        return try {
-            val connection = URL("$baseUrl/api/auth/login").openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.connectTimeout = 3000
-            connection.readTimeout = 3000
-            connection.setRequestProperty("Content-Type", "application/json")
-            val body = JSONObject().put("password", password).toString()
-            connection.outputStream.use { it.write(body.toByteArray()) }
-
-            val code = connection.responseCode
-            val cookieHeader = connection.getHeaderField("Set-Cookie")
-                ?: connection.headerFields
-                    ?.entries
-                    ?.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
-                    ?.value
-                    ?.firstOrNull()
-            connection.disconnect()
-            if (code == 200 && cookieHeader != null) cookieHeader.substringBefore(';') else null
-        } catch (_: Exception) {
-            null
-        }
     }
 
     private fun loadPanel() {

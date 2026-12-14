@@ -27,12 +27,6 @@ export interface AccountRecord {
 }
 
 export interface PanelConfig {
-  security?: {
-    masterPassword?: string;
-    require2FA?: boolean;
-    totpSecret?: string;
-    [key: string]: unknown;
-  };
   accounts?: AccountRecord[];
   antiDetect?: Record<string, any>;
   /** Глобальный HTTP/HTTPS-прокси для Twitch, ИИ и Telegram. */
@@ -56,7 +50,6 @@ export interface PanelConfig {
 
 export function defaultConfig(): PanelConfig {
   return {
-    security: { masterPassword: '', require2FA: false, totpSecret: '' },
     accounts: [],
     proxy: { url: '' },
     proxies: [],
@@ -101,7 +94,7 @@ export function defaultConfig(): PanelConfig {
   };
 }
 
-const NESTED_KEYS = ['security', 'antiDetect', 'proxy', 'telegram', 'ssl', 'minerSettings', 'ai'];
+const NESTED_KEYS = ['antiDetect', 'proxy', 'telegram', 'ssl', 'minerSettings', 'ai'];
 
 export class ConfigStore {
   private cache: PanelConfig | null = null;
@@ -134,8 +127,13 @@ export class ConfigStore {
           },
         };
       }
+      delete (merged as Record<string, unknown>).security;
 
       this.cache = merged;
+      if ((parsed as Record<string, unknown>).security) {
+        // Старые пароли/2FA больше не используются — убираем из config.json.
+        await this.persist(merged);
+      }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[config] не удалось прочитать ${this.file}:`, (err as Error).message);
@@ -173,8 +171,16 @@ export class ConfigStore {
           },
         };
       }
+      delete (merged as Record<string, unknown>).security;
 
       this.cache = merged;
+      if ((parsed as Record<string, unknown>).security) {
+        try {
+          writeFileSync(this.file, JSON.stringify(this.cache, null, 2), 'utf8');
+        } catch {
+          // не критично: уберём при следующей записи
+        }
+      }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[config] не удалось прочитать ${this.file}:`, (err as Error).message);
@@ -199,6 +205,7 @@ export class ConfigStore {
         next[key] = { ...(current[key] as object), ...(patch[key] as object) };
       }
     }
+    delete (next as Record<string, unknown>).security;
 
     // Прогресс дропсов — отображение, а не настройка. Не храним его в config.json:
     // иначе после получения награды в таблице остаётся старая строка.

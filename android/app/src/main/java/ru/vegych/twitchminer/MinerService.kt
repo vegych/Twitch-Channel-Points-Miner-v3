@@ -17,7 +17,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.security.SecureRandom
 
 /**
  * Держит Node-сервер майнера в фоне.
@@ -33,7 +32,6 @@ class MinerService : Service() {
         const val NOTIFICATION_ID = 1001
         const val PREFS = "miner_prefs"
         const val KEY_ASSET_VERSION = "asset_version"
-        const val KEY_PANEL_PASSWORD = "panel_password"
 
         @Volatile
         private var nodeStarted = false
@@ -60,7 +58,6 @@ class MinerService : Service() {
                     val dataDir = File(filesDir, "data")
                     if (!dataDir.exists()) dataDir.mkdirs()
 
-                    ensureEnv(dataDir)
                     copyNodeProjectIfNeeded(appDir)
 
                     System.loadLibrary("native-lib")
@@ -88,58 +85,6 @@ class MinerService : Service() {
     override fun onDestroy() {
         releaseLocks()
         super.onDestroy()
-    }
-
-    // ------------------------------------------------------------------ .env
-
-    private fun ensureEnv(dataDir: File) {
-        val envFile = File(dataDir, ".env")
-        val lines = if (envFile.exists()) {
-            envFile.readLines().toMutableList()
-        } else {
-            mutableListOf()
-        }
-
-        fun read(key: String): String? = lines
-            .firstOrNull { it.trimStart().startsWith("$key=") }
-            ?.substringAfter('=')
-            ?.trim()
-            ?.trim('"')
-
-        var password = read("PANEL_PASSWORD")
-        if (password.isNullOrBlank()) {
-            password = randomPassword()
-            lines.removeAll { it.trimStart().startsWith("PANEL_PASSWORD=") }
-            lines.add("PANEL_PASSWORD=$password")
-        }
-
-        // Локальный интерфейс должен открываться без Telegram.
-        for (pair in listOf(
-            "PANEL_BROWSER_DISABLED" to "false",
-            "MINIAPP_URL" to "",
-        )) {
-            if (read(pair.first).isNullOrBlank()) {
-                lines.removeAll { it.trimStart().startsWith("${pair.first}=") }
-                lines.add("${pair.first}=${pair.second}")
-            }
-        }
-
-        FileOutputStream(envFile, false).use { out ->
-            out.write(lines.joinToString("\n").trimEnd().plus("\n").toByteArray())
-        }
-
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_PANEL_PASSWORD, password)
-            .apply()
-    }
-
-    private fun randomPassword(): String {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-        val random = SecureRandom()
-        return buildString {
-            repeat(32) { append(alphabet[random.nextInt(alphabet.length)]) }
-        }
     }
 
     // -------------------------------------------------------- код приложения

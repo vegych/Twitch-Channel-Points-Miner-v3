@@ -1,6 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { WebPanelSimulator } from "./components/WebPanelSimulator";
-import { LoginGate } from "./components/LoginGate";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -64,19 +63,17 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
 export default function App() {
   return (
     <ErrorBoundary>
-      <LoginGate>
-        <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col font-sans selection:bg-purple-600 selection:text-white">
-          {/* Main Content Area - Web Panel Simulator */}
-          <main className="flex-1 w-full">
-            <WebPanelSimulator />
-          </main>
+      <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col font-sans selection:bg-purple-600 selection:text-white">
+        {/* Main Content Area - Web Panel Simulator */}
+        <main className="flex-1 w-full">
+          <WebPanelSimulator />
+        </main>
 
-          {/* Minimal Footer */}
-          <footer className="border-t border-slate-900 py-4 bg-[#080b13] text-center text-xs text-slate-500">
-            <p>Twitch Channel Points Miner v2 Web Control Panel & Telegram Bot</p>
-          </footer>
-        </div>
-      </LoginGate>
+        {/* Minimal Footer */}
+        <footer className="border-t border-slate-900 py-4 bg-[#080b13] text-center text-xs text-slate-500">
+          <p>Twitch Channel Points Miner v2 Web Control Panel & Telegram Bot</p>
+        </footer>
+      </div>
     </ErrorBoundary>
   );
 }

@@ -19,7 +19,8 @@ export interface TelegramBotOptions {
   allowedIds?: number[];
   /** HTTPS-адрес панели для кнопки web_app. */
   miniAppUrl?: string;
-  handlers: BotHandlers;
+  /** Бот только отправляет логи: команды и Mini App удалены. */
+  handlers?: BotHandlers;
   /** Фильтр событий: какие типы отправлять (читается из config.json). */
   isEventEnabled?: (event: any) => Promise<boolean>;
   /** Текущий язык (config.json → minerSettings.language). */
@@ -58,9 +59,8 @@ export class TelegramBot {
   start(): void {
     if (!this.enabled || this.running) return;
     this.running = true;
-
-    void this.setup();
-    void this.pollLoop();
+    // Никакого getUpdates/setMyCommands: бот не принимает команды,
+    // только пересылает строки логов в chat_id.
   }
 
   stop(): void {
@@ -188,10 +188,10 @@ export class TelegramBot {
         await this.send(chatId, `${t(this.lang(), 'bot.panel')}:`, this.panelKeyboard());
         return;
       case '/pause':
-        await this.send(chatId, this.options.handlers.pause ? await this.options.handlers.pause() : t(this.lang(), 'bot.notSupported'));
+        await this.send(chatId, this.options.handlers?.pause ? await this.options.handlers.pause() : t(this.lang(), 'bot.notSupported'));
         return;
       case '/resume':
-        await this.send(chatId, this.options.handlers.resume ? await this.options.handlers.resume() : t(this.lang(), 'bot.notSupported'));
+        await this.send(chatId, this.options.handlers?.resume ? await this.options.handlers.resume() : t(this.lang(), 'bot.notSupported'));
         return;
       default:
         // Логи идут сами; на прочие команды не отвечаем, чтобы не засорять чат.
