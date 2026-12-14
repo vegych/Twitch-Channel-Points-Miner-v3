@@ -15,3 +15,11 @@ function trim(value: number): string {
 export function streamerWithPoints(login: string, points: number | null): string {
   return points === null ? login : `${login} (${millify(points)} points)`;
 }
+
+/**
+ * "login • Категория". Если категории нет — просто login, без висящего "•".
+ */
+export function withGame(login: string, game?: string | null): string {
+  const name = String(game ?? '').trim();
+  return name ? `${login} • ${name}` : login;
+}

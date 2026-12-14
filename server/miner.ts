@@ -30,7 +30,7 @@ import { DropsTracker } from './drops';
 import { WatchService } from './watch';
 import type { WatchTarget } from './watch';
 import { emitEvent, log } from './bus';
-import { streamerWithPoints, millify } from './format';
+import { streamerWithPoints, millify, withGame } from './format';
 import { t, normalizeLanguage, type Language } from './i18n';
 
 interface MinerDeps {
@@ -973,6 +973,7 @@ export class AccountRuntime {
   private async handlePrediction(kind: string, event: PredictionEvent): Promise<void> {
     const channel = this.tracked.get(event.channelId);
     const channelLogin = channel?.login ?? event.channelId;
+    const channelGame = String(channel?.game ?? '').trim() || null;
 
     // Держим живой снимок: в event-updated приходят актуальные пулы,
     // кефы и lockedAt. Без этого ставка считалась по нулям из event-created.
@@ -1005,17 +1006,17 @@ export class AccountRuntime {
     });
 
     if (kind === 'event-created') {
-      log('info', t(this.lang, 'log.predictionOpen', { channel: channelLogin, title: event.title, seconds: event.windowSeconds }) + ` · event=${event.id}`, {
+      log('info', t(this.lang, 'log.predictionOpen', { channel: withGame(channelLogin, channelGame), title: event.title, seconds: event.windowSeconds }) + ` · event=${event.id}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
       });
-      await this.maybeBet(event, channelLogin, null);
+      await this.maybeBet(event, channelLogin, channelGame);
       return;
     }
 
     if (kind === 'event-updated' && event.status === 'LOCKED') {
-      log('info', t(this.lang, 'log.predictionLocked', { channel: channelLogin, title: event.title }) + ` · event=${event.id}`, {
+      log('info', t(this.lang, 'log.predictionLocked', { channel: withGame(channelLogin, channelGame), title: event.title }) + ` · event=${event.id}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1050,6 +1051,17 @@ export class AccountRuntime {
     }
   }
 
+  /** Категория канала по текущему трекингу (если стрим ещё в списке). */
+  private gameForLogin(login: string): string | null {
+    const key = login.toLowerCase();
+    for (const channel of this.tracked.values()) {
+      if (channel.login.toLowerCase() === key) {
+        return String(channel.game ?? '').trim() || null;
+      }
+    }
+    return null;
+  }
+
   private isResultLogged(bet: BetRecord): boolean {
     return this.resultLogged.has(bet.id) || Boolean(bet.resultLoggedAt);
   }
@@ -1069,8 +1081,9 @@ export class AccountRuntime {
     const index = bet.outcomeIndex ?? 1;
     const color = bet.outcomeColor ? ` (${bet.outcomeColor})` : '';
 
+    const game = String(bet.game ?? '').trim() || this.gameForLogin(bet.channelLogin);
     const line =
-      `📊 EventPrediction: ${streamerWithPoints(bet.channelLogin, balance)} - ${bet.eventTitle}` +
+      `📊 EventPrediction: ${streamerWithPoints(withGame(bet.channelLogin, game), balance)} - ${bet.eventTitle}` +
       ` - Decision: ${index}: ${bet.outcomeTitle}${color}` +
       ` - Result: ${result}, Gained: ${gain > 0 ? '+' : ''}${millify(gain)}`;
 
@@ -1087,9 +1100,12 @@ export class AccountRuntime {
     if (this.handledEvents.has(event.id)) return;
     this.handledEvents.add(event.id);
 
+    const gameName = String(game ?? '').trim() || this.gameForLogin(channelLogin);
+    const chLabel = withGame(channelLogin, gameName);
+
     // После рестарта PubSub может прислать событие повторно — не ставим второй раз.
     if (this.deps.bets.hasEvent(this.account.id, event.id)) {
-      log('info', `[${this.account.username}] ставка на этот предикшн уже есть · ${channelLogin}`, {
+      log('info', `[${this.account.username}] ставка на этот предикшн уже есть · ${chLabel}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1134,7 +1150,7 @@ export class AccountRuntime {
         'info',
         t(this.lang, 'log.betLate', {
           seconds: Math.max(0, Math.round((betAt - Date.now()) / 1000)),
-          channel: channelLogin,
+          channel: chLabel,
         }),
         { category: 'BET', accountId: this.account.id, channelLogin, betEvent: 'BET_FAILED' },
       );
@@ -1163,7 +1179,7 @@ export class AccountRuntime {
     if (aiOn && Date.now() < this.aiQuotaUntil) {
       if (!this.aiQuotaLogged) {
         this.aiQuotaLogged = true;
-        log('warn', `🤖 ИИ на паузе после 429/квоты — работаем по стратегии · ${channelLogin}`, {
+        log('warn', `🤖 ИИ на паузе после 429/квоты — работаем по стратегии · ${chLabel}`, {
           category: 'BET',
           accountId: this.account.id,
           channelLogin,
@@ -1175,7 +1191,7 @@ export class AccountRuntime {
     const aiReady = aiOn && Date.now() >= this.aiQuotaUntil;
 
     if (aiReady && !aiHasTime) {
-      log('warn', `🤖 Мало времени до ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ИИ пропущен · ${channelLogin}`, {
+      log('warn', `🤖 Мало времени до ставки (${Math.max(0, Math.round((betAt - Date.now()) / 1000))} с) · ИИ пропущен · ${chLabel}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1187,7 +1203,7 @@ export class AccountRuntime {
       await waitUntil(Math.max(Date.now(), betAt - 25_000));
       event = this.predictions.get(event.id) ?? event;
       if (Date.now() >= betAt - 2500) {
-        log('info', t(this.lang, 'log.betAnalysisClosed', { channel: channelLogin }), {
+        log('info', t(this.lang, 'log.betAnalysisClosed', { channel: chLabel }), {
           category: 'BET',
           accountId: this.account.id,
           channelLogin,
@@ -1289,7 +1305,7 @@ export class AccountRuntime {
     // в момент ставки, а не по нулевому снимку event-created.
     const strategy = computeStrategyBet(outcomes, bet, balance);
     if (strategy.skip) {
-      log('info', t(this.lang, 'log.betSkip', { channel: channelLogin, reason: strategy.reason }), {
+      log('info', t(this.lang, 'log.betSkip', { channel: chLabel, reason: strategy.reason }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1320,7 +1336,7 @@ export class AccountRuntime {
 
     // Если предикшн закрылся, пока ИИ думал, ставку уже не ставим.
     if (this.closedEvents.has(event.id)) {
-      log('info', `[${this.account.username}] предикшн закрылся до ставки · ${channelLogin}`, {
+      log('info', `[${this.account.username}] предикшн закрылся до ставки · ${chLabel}`, {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1336,7 +1352,7 @@ export class AccountRuntime {
     const amount = stakeFor(bet, balance, outcome.topPoints ?? 0);
 
     if (amount < MIN_TWITCH_BET) {
-      log('info', t(this.lang, 'log.betBelowMin', { amount }), {
+      log('info', t(this.lang, 'log.betBelowMin', { amount, channel: chLabel }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1349,7 +1365,7 @@ export class AccountRuntime {
     // предикшн (стример вправе закрыть его раньше конца окна).
     const stillActive = await this.waitForActiveEvent(event.id, betAt - 800);
     if (!stillActive || Date.now() > deadline - 800 || this.closedEvents.has(event.id)) {
-      log('info', t(this.lang, 'log.betWindowClosed'), {
+      log('info', t(this.lang, 'log.betWindowClosed', { channel: chLabel }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1367,7 +1383,7 @@ export class AccountRuntime {
       // Это не сбой бота и не повод слать тревогу в Telegram.
       const closed = /EVENT_NOT_ACTIVE|NOT_ACTIVE|NOT_FOUND/i.test(message);
       if (closed) {
-        log('info', `[${this.account.username}] предикшн закрылся до ставки · ${channelLogin}`, {
+        log('info', `[${this.account.username}] предикшн закрылся до ставки · ${chLabel}`, {
           category: 'BET',
           accountId: this.account.id,
           channelLogin,
@@ -1376,7 +1392,7 @@ export class AccountRuntime {
       }
 
       log('error', t(this.lang, 'log.betFailed', {
-        channel: channelLogin,
+        channel: chLabel,
         reason: `${message} · event=${event.id} · outcome=${outcome.title} · ${amount} pts`,
       }), {
         category: 'BET',
@@ -1389,6 +1405,7 @@ export class AccountRuntime {
     const record = await this.deps.bets.add({
       accountId: this.account.id,
       channelLogin,
+      game: gameName,
       eventId: event.id,
       eventTitle: event.title,
       outcomeId: outcome.id,
@@ -1407,7 +1424,7 @@ export class AccountRuntime {
       amount,
       outcome: outcome.title,
       odds: odds.toFixed(2),
-      channel: channelLogin,
+      channel: chLabel,
       reason: decision.reason,
     }), {
       category: 'BET',

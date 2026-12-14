@@ -10,6 +10,8 @@ export interface BetRecord {
   id: string;
   accountId: string;
   channelLogin: string;
+  /** Категория (игра) стримера на момент ставки. */
+  game?: string | null;
   eventId: string;
   eventTitle: string;
   outcomeId: string;
