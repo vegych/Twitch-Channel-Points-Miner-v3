@@ -231,6 +231,24 @@ systemctl restart twitch-miner
 
 The panel will show daily earnings per channel (last 90 days) and merge new events automatically.
 
+## Proxy
+
+A global outbound **HTTP/HTTPS proxy** is supported for Twitch, AI and Telegram:
+
+**Settings → Priority & IRC → 🌐 Proxy for Twitch / AI / Telegram**
+
+```
+http://user:pass@host:8080
+https://host:443
+```
+
+Empty value means a direct connection. `PROXY_URL` in `.env` has priority over the panel setting. The proxy is applied at startup; restart the service after changing it.
+
+- All Twitch HTTP requests, HLS segments, PubSub WebSocket and IRC WebSocket use it.
+- AI and Telegram Bot API requests use the same proxy.
+- Cloudflare Tunnel is a separate process and is not affected.
+- SOCKS5/VLESS are not accepted directly: run sing-box/Xray and point the field to its local HTTP inbound, e.g. `http://127.0.0.1:1081`.
+
 ## Credits and borrowed ideas
 
 This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:

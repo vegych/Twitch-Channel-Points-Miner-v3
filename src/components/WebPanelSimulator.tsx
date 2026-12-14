@@ -1167,6 +1167,16 @@ export const WebPanelSimulator: React.FC = () => {
     notifyHotReload();
   };
 
+  const [proxyUrl, setProxyUrl] = useState<string>("");
+  const [proxyStatus, setProxyStatus] = useState<string | null>(null);
+
+  const handleSaveProxy = () => {
+    void saveConfigToServer({ proxy: { url: proxyUrl.trim() } }).then(() => {
+      setProxyStatus("Сохранено. Перезапустите панель, чтобы применить прокси.");
+      setTimeout(() => setProxyStatus(null), 6000);
+    });
+  };
+
   const handleUpdateStreamerDefault = <K extends keyof MinerSettings["streamerDefaults"]>(
     key: K,
     value: MinerSettings["streamerDefaults"][K]
@@ -1259,9 +1269,12 @@ export const WebPanelSimulator: React.FC = () => {
             setAccounts(sanitized);
             setSelectedAccountId((prev) => prev || sanitized[0].id);
           }
-          if (cfg.antiDetect) {
-            setAntiDetectConfig((prev) => ({ ...prev, ...cfg.antiDetect }));
-          }
+  if (cfg.antiDetect) {
+    setAntiDetectConfig((prev) => ({ ...prev, ...cfg.antiDetect }));
+  }
+  if (cfg.proxy) {
+    setProxyUrl(String(cfg.proxy.url ?? ""));
+  }
           if (cfg.telegram) {
             setTgToken(cfg.telegram.token || "123456789:ABCdefGHI...");
             setTgChatId(cfg.telegram.chatId || "987654321");
@@ -4310,6 +4323,42 @@ export const WebPanelSimulator: React.FC = () => {
                     <p className="text-[10px] text-slate-500">
                       Счётчик сбрасывается в 00:00 по выбранному поясу.
                     </p>
+                  </div>
+
+                  {/* BLOCK 1.7: OUTBOUND PROXY */}
+                  <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+                      <Globe className="w-4 h-4 text-emerald-400" />
+                      <h5 className="font-bold text-white text-sm">🌐 Прокси для Twitch / ИИ / Telegram</h5>
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      HTTP/HTTPS-прокси, в том числе с логином и паролем. Пример:
+                      <code className="text-slate-300"> http://user:pass@1.2.3.4:8080</code>.
+                      Пусто — прямое подключение.
+                    </p>
+                    <input
+                      type="text"
+                      value={proxyUrl}
+                      onChange={(e) => setProxyUrl(e.target.value)}
+                      placeholder="http://user:pass@host:8080"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-emerald-300 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleSaveProxy}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
+                      >
+                        Сохранить прокси
+                      </button>
+                      <span className="text-[10px] text-slate-500">
+                        Применяется после перезапуска сервиса. VLESS/SOCKS5 поднимайте через sing-box
+                        как локальный HTTP-порт.
+                      </span>
+                    </div>
+                    {proxyStatus && (
+                      <p className="text-[11px] text-emerald-300 font-mono">{proxyStatus}</p>
+                    )}
                   </div>
 
                   {/* BLOCK 2: IRC CHAT & FOLLOWERS ORDER */}

@@ -10,6 +10,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
+import { wsProxyAgent } from '../proxy';
 import { PUBSUB_URL } from './constants';
 
 const PING_INTERVAL_MS = 4 * 60 * 1000;
@@ -82,7 +83,7 @@ export class TwitchPubSub extends EventEmitter {
   connect(): void {
     if (this.socket || this.closed) return;
 
-    const socket = new WebSocket(PUBSUB_URL);
+    const socket = new WebSocket(PUBSUB_URL, wsProxyAgent() ? { agent: wsProxyAgent()! } : undefined);
     this.socket = socket;
 
     socket.on('open', async () => {

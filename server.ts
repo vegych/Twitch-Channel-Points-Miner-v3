@@ -34,6 +34,7 @@ import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
 import { bus, history, initHistory, log } from './server/bus';
+import { applyProxy, wsProxyAgent } from './server/proxy';
 import { checkPassword, clearCookie, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
 import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
@@ -74,6 +75,11 @@ const pointsStats = new PointsStats(
 // Ключ ИИ: приоритет у .env, но панель тоже умеет его хранить (aiSettings).
 const startupConfig = store.readSync();
 pointsStats.setTimezone(startupConfig.minerSettings?.timezone);
+// Прокси должен быть применён до первого запроса к Twitch/ИИ/Telegram.
+const proxyState = applyProxy(process.env.PROXY_URL || startupConfig.proxy?.url);
+if (proxyState.enabled) {
+  log('success', '🌐 Исходящий HTTP-прокси включён', { category: 'SYSTEM' });
+}
 const panelAi = readPanelAiSettings(startupConfig);
 
 // История логов восстанавливается до старта HTTP, чтобы панель сразу её увидела.

@@ -32,6 +32,8 @@ export interface PanelConfig {
   };
   accounts?: AccountRecord[];
   antiDetect?: Record<string, any>;
+  /** Глобальный HTTP/HTTPS-прокси для Twitch, ИИ и Telegram. */
+  proxy?: { url?: string; enabled?: boolean; [key: string]: unknown };
   telegram?: { token?: string; chatId?: string; enableInlineButtons?: boolean; [key: string]: unknown };
   ssl?: Record<string, any>;
   blacklist?: string[];
@@ -51,6 +53,7 @@ export function defaultConfig(): PanelConfig {
   return {
     security: { masterPassword: '', require2FA: false, totpSecret: '' },
     accounts: [],
+    proxy: { url: '' },
     antiDetect: {
       humanizerEnabled: false,
       minClaimDelaySec: 0,
@@ -92,7 +95,7 @@ export function defaultConfig(): PanelConfig {
   };
 }
 
-const NESTED_KEYS = ['security', 'antiDetect', 'telegram', 'ssl', 'minerSettings', 'ai'];
+const NESTED_KEYS = ['security', 'antiDetect', 'proxy', 'telegram', 'ssl', 'minerSettings', 'ai'];
 
 export class ConfigStore {
   private cache: PanelConfig | null = null;

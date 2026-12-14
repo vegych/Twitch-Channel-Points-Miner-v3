@@ -5,6 +5,7 @@
 
 import WebSocket from 'ws';
 import { sleep } from '../twitch/http';
+import { wsProxyAgent } from '../proxy';
 
 const IRC_URL = 'wss://irc-ws.chat.twitch.tv:443';
 const MAX_MESSAGES = 600;
@@ -41,7 +42,7 @@ export class TwitchChat {
   connect(): void {
     if (this.socket || this.closed) return;
 
-    const socket = new WebSocket(IRC_URL);
+    const socket = new WebSocket(IRC_URL, wsProxyAgent() ? { agent: wsProxyAgent()! } : undefined);
     this.socket = socket;
 
     socket.on('open', () => {
