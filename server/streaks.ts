@@ -1,0 +1,179 @@
+/**
+ * Счётчик стриков просмотра.
+ *
+ * Twitch не отдаёт текущую длину стрика по запросу: в PubSub приходит только
+ * факт начисления WATCH_STREAK. Поэтому храним число сами:
+ *  - пользователь может задать актуальное значение вручную;
+ *  - каждый WATCH_STREAK увеличивает его на 1;
+ *  - если стрим закончился (или сменился streamId), а WATCH_STREAK не пришёл —
+ *    стрик сбрасывается в 0.
+ */
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+
+export interface ChannelStreak {
+  count: number;
+  /** streamId, для которого сейчас идёт попытка стрика. */
+  streamId: string | null;
+  /** WATCH_STREAK уже получен для этого streamId. */
+  awarded: boolean;
+  updatedAt: number;
+}
+
+type StreakData = Record<string, Record<string, ChannelStreak>>;
+
+export class StreakStore {
+  private data: StreakData = {};
+  private loaded = false;
+  private saveTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly file: string) {}
+
+  async load(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as StreakData;
+      if (raw && typeof raw === 'object') this.data = raw;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`[streaks] не удалось прочитать ${this.file}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.save();
+    }, 1000);
+    this.saveTimer.unref?.();
+  }
+
+  private async save(): Promise<void> {
+    try {
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      await fs.rename(tmp, this.file);
+    } catch (err) {
+      console.warn(`[streaks] не удалось сохранить ${this.file}: ${(err as Error).message}`);
+    }
+  }
+
+  private entry(accountId: string, login: string): ChannelStreak {
+    const account = (this.data[accountId] ??= {});
+    const key = login.toLowerCase();
+    const existing = account[key];
+    if (existing) return existing;
+    const created: ChannelStreak = {
+      count: 0,
+      streamId: null,
+      awarded: false,
+      updatedAt: 0,
+    };
+    account[key] = created;
+    return created;
+  }
+
+  getCount(accountId: string, login: string): number {
+    return this.data[accountId]?.[login.toLowerCase()]?.count ?? 0;
+  }
+
+  /** Ручная установка актуального значения. */
+  setCount(accountId: string, login: string, count: number): ChannelStreak {
+    const entry = this.entry(accountId, login);
+    entry.count = Math.max(0, Math.floor(Number(count) || 0));
+    if (entry.count === 0) entry.awarded = false;
+    entry.updatedAt = Date.now();
+    this.scheduleSave();
+    return { ...entry };
+  }
+
+  /**
+   * Канал вышел в эфир с новым streamId.
+   * Если предыдущий стрим не получил WATCH_STREAK — стрик сгорает.
+   */
+  onStreamStart(accountId: string, login: string, streamId: string): { reset: boolean; count: number } {
+    const entry = this.entry(accountId, login);
+    let reset = false;
+
+    if (entry.streamId && entry.streamId !== streamId) {
+      if (!entry.awarded && entry.count > 0) reset = true;
+      entry.count = reset ? 0 : entry.count;
+      entry.streamId = streamId;
+      entry.awarded = false;
+      entry.updatedAt = Date.now();
+      this.scheduleSave();
+    } else if (!entry.streamId) {
+      entry.streamId = streamId;
+      entry.awarded = false;
+      entry.updatedAt = Date.now();
+      this.scheduleSave();
+    }
+
+    return { reset, count: entry.count };
+  }
+
+  /** Стрим закончился. Если WATCH_STREAK не был получен — стрик сгорает. */
+  onStreamEnd(accountId: string, login: string, streamId: string): { reset: boolean; count: number } {
+    const entry = this.entry(accountId, login);
+    let reset = false;
+
+    if (entry.streamId === streamId) {
+      if (!entry.awarded && entry.count > 0) {
+        reset = true;
+        entry.count = 0;
+      }
+      entry.streamId = null;
+      entry.awarded = false;
+      entry.updatedAt = Date.now();
+      this.scheduleSave();
+    }
+
+    return { reset, count: entry.count };
+  }
+
+  /** Получен WATCH_STREAK: +1, но не больше одного раза за streamId. */
+  onAward(accountId: string, login: string, streamId: string | null): { count: number; incremented: boolean } {
+    const entry = this.entry(accountId, login);
+
+    if (streamId && entry.streamId && entry.streamId !== streamId) {
+      // Событие пришло уже для нового стрима: старую попытку закрываем.
+      if (!entry.awarded && entry.count > 0) entry.count = 0;
+      entry.streamId = streamId;
+      entry.awarded = false;
+    }
+
+    if (entry.awarded) return { count: entry.count, incremented: false };
+
+    entry.count += 1;
+    entry.awarded = true;
+    if (streamId) entry.streamId = streamId;
+    entry.updatedAt = Date.now();
+    this.scheduleSave();
+    return { count: entry.count, incremented: true };
+  }
+
+  snapshot(accountId: string): Record<string, { count: number; awarded: boolean; streamId: string | null }> {
+    const account = this.data[accountId] ?? {};
+    const out: Record<string, { count: number; awarded: boolean; streamId: string | null }> = {};
+    for (const [login, state] of Object.entries(account)) {
+      out[login] = { count: state.count, awarded: state.awarded, streamId: state.streamId };
+    }
+    return out;
+  }
+
+  async flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    await this.save();
+  }
+}

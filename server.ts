@@ -30,6 +30,7 @@ import { TwitchGql } from './server/twitch/gql';
 import type { PredictionEvent } from './server/twitch/pubsub';
 import { BetStore } from './server/bets';
 import { PointsStats } from './server/points-stats';
+import { StreakStore } from './server/streaks';
 import { AiAdvisor } from './server/ai/advisor';
 import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
@@ -72,6 +73,7 @@ const pointsStats = new PointsStats(
   path.join(ROOT, 'points.json'),
   path.join(ROOT, 'channel-history.json'),
 );
+const streaks = new StreakStore(path.join(ROOT, 'streaks.json'));
 
 // Ключ ИИ: приоритет у .env, но панель тоже умеет его хранить (aiSettings).
 const startupConfig = store.readSync();
@@ -115,7 +117,7 @@ function readPanelAiSettings(config: any) {
   };
 }
 
-const miner = new MinerManager({ store, registry, monitor, advisor, bets, points: pointsStats });
+const miner = new MinerManager({ store, registry, monitor, advisor, bets, points: pointsStats, streaks });
 
 /** Активные предикшны, собранные из PubSub (для панели и ручных ставок). */
 const activePredictions = new Map<string, PredictionEvent>();
@@ -377,6 +379,7 @@ app.post('/api/import', async (req: Request, res: Response) => {
       'channel-history.json',
       'logs.json',
       'updates.json',
+      'streaks.json',
     ]);
     const skipped: string[] = [];
     let written = 0;
@@ -987,15 +990,34 @@ function toLegacyAnalysis(advice: any, event: PredictionEvent, balance: number, 
 
 // ---------------------------------------------------------------- статистика
 
+/** Сводка очков + актуальные счётчики стриков (ручной базис + WATCH_STREAK). */
+async function pointsSummaryWithStreaks(accountId: string) {
+  await pointsStats.load();
+  await streaks.load();
+  const summary = pointsStats.summary(accountId);
+  const legacy = (summary.streaks ?? {}) as Record<string, { today?: boolean; days?: number }>;
+  const current = streaks.snapshot(accountId);
+  const merged: Record<string, { today: boolean; count: number }> = {};
+
+  for (const [login, state] of Object.entries(current)) {
+    merged[login] = { today: Boolean(legacy[login]?.today), count: state.count };
+  }
+  for (const [login, state] of Object.entries(legacy)) {
+    if (!merged[login]) merged[login] = { today: Boolean(state.today), count: 0 };
+  }
+
+  return { ...summary, streaks: merged };
+}
+
 app.get('/api/stats', async (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : undefined;
   await bets.load();
-  await pointsStats.load();
+  const points = accountId ? await pointsSummaryWithStreaks(accountId) : null;
   res.json({
     success: true,
     stats: bets.stats(accountId),
     bets: bets.list(accountId, 100),
-    points: accountId ? pointsStats.summary(accountId) : null,
+    points,
   });
 });
 
@@ -1021,7 +1043,19 @@ app.get('/api/stats/points', async (req: Request, res: Response) => {
   }
 
   await pointsStats.load();
-  res.json({ success: true, ...pointsStats.summary(accountId) });
+  res.json({ success: true, ...(await pointsSummaryWithStreaks(accountId)) });
+});
+
+/** Ручная установка актуального числа стриков для канала. */
+app.post('/api/streaks/set', async (req: Request, res: Response) => {
+  const { accountId, login, count } = req.body ?? {};
+  if (!accountId || !login) {
+    fail(res, 400, 'Нужны accountId и login');
+    return;
+  }
+  await streaks.load();
+  const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0);
+  res.json({ success: true, count: entry.count });
 });
 
 // ---------------------------------------------------------------- SSL
@@ -1150,6 +1184,7 @@ async function bootstrap(): Promise<void> {
   await ensureSelfSignedCert();
   await bets.load();
   await pointsStats.load();
+  await streaks.load();
   await miner.sync();
   await miner.refreshLiveChannels();
 

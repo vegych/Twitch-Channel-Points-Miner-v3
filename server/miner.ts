@@ -25,6 +25,7 @@ import { BetStore } from './bets';
 import type { BetRecord } from './bets';
 import { buildProxyChain, type ProxyPurpose } from './proxy';
 import { PointsStats } from './points-stats';
+import { StreakStore } from './streaks';
 import { DropsTracker } from './drops';
 import { WatchService } from './watch';
 import type { WatchTarget } from './watch';
@@ -39,6 +40,7 @@ interface MinerDeps {
   advisor: AiAdvisor | NullAdvisor;
   bets: BetStore;
   points: PointsStats;
+  streaks: StreakStore;
 }
 
 interface TrackedChannel {
@@ -526,7 +528,8 @@ export class AccountRuntime {
     if (this.stopped) return;
 
     const channels = [...streams.values()].filter((stream) => stream.channelId);
-    this.tracked = new Map(
+    const previous = this.tracked;
+    const nextTracked = new Map(
       channels.map((stream) => [
         stream.channelId,
         {
@@ -538,6 +541,42 @@ export class AccountRuntime {
         },
       ]),
     );
+    const nextLive = new Map(
+      channels
+        .filter((stream) => stream.isLive && stream.streamId)
+        .map((stream) => [stream.channelId, stream]),
+    );
+
+    // Закрываем стримы, которые закончились или сменили streamId.
+    for (const [channelId, prev] of previous) {
+      if (!prev.streamId) continue;
+      const next = nextLive.get(channelId);
+      if (!next || next.streamId !== prev.streamId) {
+        const res = this.deps.streaks.onStreamEnd(this.account.id, prev.login, prev.streamId);
+        if (res.reset) {
+          log('warn', `[${this.account.username}] 🔥 стрик ${prev.login} сброшен: WATCH_STREAK не получен`, {
+            category: 'SYSTEM',
+            accountId: this.account.id,
+            streamer: prev.login,
+          });
+        }
+      }
+    }
+
+    // Новые стримы: если предыдущая попытка не получила WATCH_STREAK — счётчик обнуляется.
+    for (const channel of nextLive.values()) {
+      if (!channel.streamId) continue;
+      const res = this.deps.streaks.onStreamStart(this.account.id, channel.login, channel.streamId);
+      if (res.reset) {
+        log('warn', `[${this.account.username}] 🔥 стрик ${channel.login} сброшен: пропущен стрим без WATCH_STREAK`, {
+          category: 'SYSTEM',
+          accountId: this.account.id,
+          streamer: channel.login,
+        });
+      }
+    }
+
+    this.tracked = nextTracked;
 
     for (const stream of channels) await this.markOnline(stream.login, stream.channelId, stream.isLive, false);
 
@@ -790,6 +829,15 @@ export class AccountRuntime {
 
     // Стрик получен — снимаем флаг (как watch_streak_missing=False в TCPM).
     if (earned.reasonCode === 'WATCH_STREAK') {
+      const currentStreamId = this.tracked.get(earned.channelId)?.streamId ?? null;
+      const streak = this.deps.streaks.onAward(this.account.id, login, currentStreamId);
+      if (streak.incremented) {
+        log('success', `🔥 ${login}: стрик просмотра ${streak.count}`, {
+          category: 'SYSTEM',
+          accountId: this.account.id,
+          streamer: login,
+        });
+      }
       this.streakPending.delete(earned.channelId);
     }
 
