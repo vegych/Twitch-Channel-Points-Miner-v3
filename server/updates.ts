@@ -98,7 +98,7 @@ function writePersisted(root: string, value: PersistedState): void {
   }
 }
 
-async function fetchLatestRelease(): Promise<{
+async function fetchLatestRelease(chain: Array<string | null> = []): Promise<{
   tag: string;
   url: string;
   name: string | null;
@@ -114,7 +114,7 @@ async function fetchLatestRelease(): Promise<{
 
   let res: Response;
   try {
-    res = await fetchWithProxy(RELEASES_URL, init, []);
+    res = await fetchWithProxy(RELEASES_URL, init, chain);
   } catch (err) {
     // Прокси мог быть недоступен — одна повторная попытка напрямую.
     res = await fetchWithProxy(RELEASES_URL, init, [null]);
@@ -146,13 +146,17 @@ async function fetchLatestRelease(): Promise<{
  * Одна проверка. Возвращает состояние и, если появилась новая версия,
  * пишет строку в лог (она же уходит в Telegram).
  */
-export async function checkForUpdates(root: string): Promise<UpdateInfo> {
+export async function checkForUpdates(
+  root: string,
+  proxyChain?: () => Array<string | null>,
+): Promise<UpdateInfo> {
   const current = readAppVersion(root);
   const persisted = readPersisted(root);
   const checkedAt = Date.now();
+  const chain = proxyChain?.() ?? [];
 
   try {
-    const release = await fetchLatestRelease();
+    const release = await fetchLatestRelease(chain);
     const available = isNewer(release.tag, current);
     state = {
       current,
@@ -211,9 +215,12 @@ export function getUpdateInfo(): UpdateInfo {
 }
 
 /** Проверка сразу после старта и затем каждые 6 часов. */
-export function startUpdateChecks(root: string): void {
+export function startUpdateChecks(
+  root: string,
+  proxyChain?: () => Array<string | null>,
+): void {
   const run = () => {
-    void checkForUpdates(root).catch(() => undefined);
+    void checkForUpdates(root, proxyChain).catch(() => undefined);
   };
 
   // Не задерживаем старт панели сетевым запросом.

@@ -263,7 +263,7 @@ The panel checks the latest stable GitHub release on startup and every 6 hours.
   `🔔 Update available v1.2.2 (installed v1.2.1): <release link>`
 - The notification is sent once per version; the mark is stored in `updates.json` and survives restarts.
 - A green `⬆ vX.Y.Z` badge appears next to the current version in the panel header and links to the release.
-- The check goes through the global proxy when configured and retries directly if the proxy is unavailable.
+- The check uses the global proxy or the first enabled account proxy profile, and retries directly if the proxy is unavailable.
 
 ## Credits and borrowed ideas
 

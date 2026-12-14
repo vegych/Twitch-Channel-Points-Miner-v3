@@ -34,7 +34,7 @@ import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
 import { bus, history, initHistory, log } from './server/bus';
-import { applyProxy, telegramProxyChain } from './server/proxy';
+import { applyProxy, anyProxyChain, telegramProxyChain } from './server/proxy';
 import { checkPassword, clearCookie, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
 import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
@@ -165,7 +165,8 @@ if (telegramBot.enabled) {
 }
 
 // Проверка обновлений: первая через 10 секунд, дальше раз в 6 часов.
-startUpdateChecks(ROOT);
+// Если GitHub недоступен напрямую, берём первый профиль прокси аккаунтов.
+startUpdateChecks(ROOT, () => anyProxyChain(store.readSync()));
 
 // ---------------------------------------------------------------- авторизация
 

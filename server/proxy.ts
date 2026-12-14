@@ -132,8 +132,25 @@ export function buildProxyChain(
   return [...urls, null];
 }
 
-/** Первая привязка Telegram среди аккаунтов (у бота один общий прокси). */
-export function telegramProxyChain(config: any): Array<string | null> {
+/**
+ * Любой включённый профиль для служебных запросов (проверка обновлений).
+ * [] — профилей нет, используется глобальный прокси или прямое подключение.
+ */
+export function anyProxyChain(config: any): Array<string | null> {
+  const profiles = Array.isArray(config?.proxies) ? config.proxies : [];
+  for (const profile of profiles) {
+    if (!profile || profile.enabled === false) continue;
+    try {
+      const url = normalizeProxy(profile.url);
+      if (url) return [url, null];
+    } catch {
+      // невалидный профиль пропускаем
+    }
+  }
+  return [];
+}
+
+/** Первая привязка Telegram среди аккаунтов (у бота один общий прокси). */export function telegramProxyChain(config: any): Array<string | null> {
   const accounts = Array.isArray(config?.accounts) ? config.accounts : [];
   for (const account of accounts) {
     const binding = account?.proxyBinding as ProxyBinding | undefined;
