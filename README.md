@@ -2,7 +2,7 @@
 
 Self-hosted Twitch Channel Points miner with a local web panel, AI-powered predictions, automatic drops, raids and watch streaks.
 
-This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally, the interface is a browser/WebView panel, and Telegram only forwards logs. There are no passwords, 2FA or Mini App.
+This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally, the interface is a browser/WebView panel, and Telegram only forwards logs. 2FA is gone; the local panel opens without a password, and the Mini App authenticates through Telegram.
 
 ## Features
 
@@ -16,8 +16,8 @@ This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mini
   - N seconds after it opens;
   - when N% of the window remains.
 - **Plain watch order** — points descending/ascending, follow date, or random.
-- **Telegram bot** — forwards log lines to your chat; no commands or buttons.
-- **Local panel** — no password or 2FA, listens on `127.0.0.1` only; requests via Cloudflare and non-localhost are blocked.
+- **Telegram bot** — forwards log lines; when `MINIAPP_URL` is set it also installs the Mini App menu button. No chat commands.
+- **Local panel** — exe/apk open the UI without a password; listens on `127.0.0.1` by default.
 - **No hardcoded channels** — the channel list is synchronized from your Twitch follows.
 
 ## Requirements
@@ -56,8 +56,7 @@ sudo bash ./install.sh \
   --gemini-key "AIza..."
 ```
 
-The panel is local: no passwords, 2FA or Mini App. The Telegram bot only forwards logs.
-Do not expose the port. Requests via Cloudflare and non-localhost are blocked.
+The panel is local by default: no password, remote requests are blocked. The Telegram bot forwards logs. The Mini App is enabled separately.
 
 ### Service management
 
@@ -103,7 +102,24 @@ A standalone APK: the same Node server runs inside the app and the UI opens in a
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Get your numeric id via [@getmyid_bot](https://t.me/getmyid_bot) (or any similar bot).
 3. Put both into `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) or into the panel settings.
-4. Restart the service. The bot only forwards logs; there are no commands or Mini App.
+4. Restart the service. The bot forwards logs; if `MINIAPP_URL` is set it also installs the Mini App menu button. There are no chat commands.
+
+## Mini App (optional)
+
+`PANEL_LOCAL_ONLY=true` by default: the panel is local-only and the Mini App is disabled. To enable the Mini App on a server:
+
+```ini
+PANEL_LOCAL_ONLY=false
+TELEGRAM_BOT_TOKEN=123456:ABC...
+TELEGRAM_ALLOWED_IDS=your_telegram_id
+MINIAPP_URL=https://your-tunnel
+```
+
+1. Run an HTTPS tunnel to `127.0.0.1:3000`.
+2. Put its URL into `MINIAPP_URL` and restart the panel.
+3. The bot installs the Mini App menu button.
+
+No manual password is needed for the Mini App: Telegram signs `initData`, and the server verifies the signature and your id. For a regular remote browser, set `PANEL_PASSWORD` as well.
 
 ## Twitch authorization
 
@@ -116,8 +132,11 @@ The panel uses Twitch device flow:
 ## Security
 
 - `config.json` contains OAuth tokens; `.env` contains bot and AI keys. Both are created with owner-only permissions and are excluded from git.
-- There are no passwords or 2FA: the panel is only accessible from `localhost`. Do not put it behind a public tunnel.
-- `PANEL_LOCAL_ONLY=false` disables the localhost guard — use it only deliberately.
+- Local exe/apk need no password: localhost requests bypass auth.
+- The Mini App needs no manual password: the server verifies Telegram `initData` and optional `TELEGRAM_ALLOWED_IDS`.
+- Remote browser outside Telegram: set `PANEL_PASSWORD` and `PANEL_LOCAL_ONLY=false`.
+- 2FA/TOTP is removed.
+- Do not expose the port without `PANEL_PASSWORD` or the Mini App.
 - Do not run the Python TCPM and this miner on the same account at the same time.
 - Back up `config.json` before upgrades.
 

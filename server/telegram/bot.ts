@@ -59,8 +59,8 @@ export class TelegramBot {
   start(): void {
     if (!this.enabled || this.running) return;
     this.running = true;
-    // Никакого getUpdates/setMyCommands: бот не принимает команды,
-    // только пересылает строки логов в chat_id.
+    // Команд нет. Если задан MINIAPP_URL — ставим только кнопку Mini App.
+    void this.setup();
   }
 
   stop(): void {
@@ -103,13 +103,8 @@ export class TelegramBot {
   private async setup(): Promise<void> {
     try {
       const lang = this.lang();
-      await this.call('setMyCommands', {
-        commands: [
-          { command: 'panel', description: t(lang, 'bot.panel') },
-          { command: 'pause', description: t(lang, 'bot.pause') },
-          { command: 'resume', description: t(lang, 'bot.resume') },
-        ],
-      });
+      // Команд в чате нет — очищаем старые, если они остались.
+      await this.call('setMyCommands', { commands: [] });
 
       if (this.options.miniAppUrl) {
         await this.call('setChatMenuButton', {
@@ -118,6 +113,10 @@ export class TelegramBot {
             text: t(lang, 'bot.menu'),
             web_app: { url: this.options.miniAppUrl },
           }),
+        });
+      } else {
+        await this.call('setChatMenuButton', {
+          menu_button: JSON.stringify({ type: 'default' }),
         });
       }
     } catch (err) {

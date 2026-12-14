@@ -39,6 +39,8 @@ import { applyProxy, anyProxyChain, telegramProxyChain } from './server/proxy';
 import { TelegramBot } from './server/telegram/bot';
 import { classifyTelegramEvent } from './server/telegram/events';
 import { normalizeLanguage } from './server/i18n';
+import { checkPassword, clearCookie, isPasswordEnabled, sessionCookie, sessionInfo } from './server/auth';
+import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { getUpdateInfo, startUpdateChecks } from './server/updates';
 
 // Портативная сборка (pkg/SEA) запускается как .exe: данные и .env лежат
@@ -127,17 +129,26 @@ bus.on('event', (event: any) => {
 });
 
 // ------------------------------------------------------------------ Telegram
-// Бот только пересылает логи. Команд и Mini App больше нет.
+// Бот пересылает логи. Если задан MINIAPP_URL — ставит кнопку Mini App.
+// Команд в чате нет: управление только через панель.
+
+// true — панель только локально (exe/apk). Mini App требует false.
+const localOnly = process.env.PANEL_LOCAL_ONLY !== 'false';
 
 const startupTelegram = startupConfig.telegram ?? {};
 const telegramToken =
   process.env.TELEGRAM_BOT_TOKEN || String(startupTelegram.token ?? '').trim();
 const telegramChatId =
   process.env.TELEGRAM_CHAT_ID || String(startupTelegram.chatId ?? '').trim();
+const telegramAllowedIds = (process.env.TELEGRAM_ALLOWED_IDS ?? '')
+  .split(',')
+  .map((value) => Number(value.trim()))
+  .filter((value) => Number.isFinite(value) && value > 0);
 
 const telegramBot = new TelegramBot({
   token: telegramToken,
   chatId: telegramChatId,
+  miniAppUrl: localOnly ? undefined : process.env.MINIAPP_URL,
   getLanguage: () => normalizeLanguage(store.readSync().minerSettings?.language),
   getProxyChain: () => telegramProxyChain(store.readSync()),
   // Панель хранит выбранные события в minerSettings.notifications.telegram.events.
@@ -165,10 +176,10 @@ if (telegramBot.enabled) {
 startUpdateChecks(ROOT, () => anyProxyChain(store.readSync()));
 
 // ---------------------------------------------------------------- доступ
-// Паролей, 2FA и сессий нет: панель локальная. Наружу её не отдаём —
-// запросы через Cloudflare Tunnel и любые не-localhost отклоняются.
-const localOnly = process.env.PANEL_LOCAL_ONLY !== 'false';
-
+// Локальные exe/APK открывают панель без пароля.
+// Удалённый доступ (Mini App / браузер) требует авторизации:
+//  - Mini App — подпись Telegram initData (без ручного пароля);
+//  - обычный браузер — PANEL_PASSWORD, если задан.
 function isLocalRequest(socket: { remoteAddress?: string }, headers: Record<string, unknown>): boolean {
   const remote = socket.remoteAddress ?? '';
   const loopback =
@@ -179,14 +190,86 @@ function isLocalRequest(socket: { remoteAddress?: string }, headers: Record<stri
   return loopback && !viaCloudflare;
 }
 
+function telegramUserFrom(req: Request) {
+  if (!telegramToken) return null;
+  return validateInitData(req.header('x-telegram-init-data') ?? undefined, telegramToken, {
+    allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
+  });
+}
+
+const remoteAuthAvailable = Boolean(telegramToken || isPasswordEnabled());
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  if (!isPasswordEnabled()) {
+    res.status(400).json({ success: false, error: 'Пароль не задан: используйте Mini App или локальную панель' });
+    return;
+  }
+  if (!checkPassword(String(req.body?.password ?? ''))) {
+    res.status(401).json({ success: false, error: 'Неверный пароль' });
+    return;
+  }
+  res.setHeader('Set-Cookie', sessionCookie());
+  res.json({ success: true });
+});
+
+app.get('/api/auth/status', (req: Request, res: Response) => {
+  const initData = req.header('x-telegram-init-data') ?? undefined;
+  const telegramUser = telegramUserFrom(req);
+  const session = sessionInfo(req.headers.cookie);
+  const local = isLocalRequest(req.socket, req.headers as Record<string, unknown>);
+
+  if (telegramUser && session?.telegramId !== telegramUser.id) {
+    // Cookie нужен и для /ws — WebSocket не умеет передавать заголовки.
+    res.setHeader('Set-Cookie', sessionCookie(telegramUser.id));
+  }
+
+  const diagnosis = initData && !telegramUser
+    ? diagnoseInitData(initData, telegramToken, {
+        allowedIds: telegramAllowedIds.length > 0 ? telegramAllowedIds : undefined,
+      })
+    : null;
+
+  res.json({
+    success: true,
+    local,
+    authenticated: local || Boolean(telegramUser) || Boolean(session),
+    passwordRequired: !local && isPasswordEnabled(),
+    telegramEnabled: Boolean(telegramToken),
+    initDataReceived: Boolean(initData),
+    telegramError: diagnosis?.ok ? null : diagnosis?.reason ?? null,
+    remoteAuthAvailable,
+  });
+});
+
+app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  res.setHeader('Set-Cookie', clearCookie());
+  res.json({ success: true });
+});
+
 app.use((req: Request, res: Response, next) => {
-  if (!localOnly) return next();
   if (isLocalRequest(req.socket, req.headers as Record<string, unknown>)) return next();
 
-  res
-    .status(403)
-    .type('text/plain')
-    .send('Панель доступна только локально. Откройте её на этом компьютере или телефоне.');
+  if (localOnly) {
+    res
+      .status(403)
+      .type('text/plain')
+      .send('Панель доступна только локально. Откройте её на этом компьютере или телефоне.');
+    return;
+  }
+
+  // Статику отдаём, чтобы LoginGate мог показать экран входа.
+  if (!req.path.startsWith('/api/')) return next();
+  if (req.path.startsWith('/api/auth/') || req.path === '/api/health') return next();
+
+  if (telegramUserFrom(req)) return next();
+  if (sessionInfo(req.headers.cookie)) return next();
+
+  if (!remoteAuthAvailable) {
+    res.status(403).json({ success: false, error: 'Удалённый доступ без авторизации запрещён' });
+    return;
+  }
+
+  res.status(401).json({ success: false, error: 'Требуется авторизация' });
 });
 
 const sessions = new Map<string, DeviceFlowSession & { createdAt: number }>();
@@ -213,7 +296,8 @@ app.post('/api/internal/miniapp-url', (req: Request, res: Response) => {
     return;
   }
   process.env.MINIAPP_URL = url;
-  res.json({ success: true, url, miniapp: false });
+  if (!localOnly) telegramBot.setMiniAppUrl(url);
+  res.json({ success: true, url, miniapp: !localOnly });
 });
 
 // ---------------------------------------------------------------- config
@@ -934,11 +1018,21 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({
   server,
   path: '/ws',
-  // Панель локальная: WebSocket тоже не отдаём наружу и через Cloudflare.
+  // Локально — без пароля. Удалённо — только с сессией Mini App/пароля.
   verifyClient: (info, done) => {
-    if (!localOnly) return done(true);
-    if (isLocalRequest(info.req.socket, info.req.headers as Record<string, unknown>)) done(true);
-    else done(false, 403, 'Локальный доступ');
+    if (isLocalRequest(info.req.socket, info.req.headers as Record<string, unknown>)) {
+      done(true);
+      return;
+    }
+    if (localOnly) {
+      done(false, 403, 'Локальный доступ');
+      return;
+    }
+    if (sessionInfo(info.req.headers.cookie)) {
+      done(true);
+      return;
+    }
+    done(false, 401, 'Требуется авторизация');
   },
 });
 bus.on('event', (event) => {
