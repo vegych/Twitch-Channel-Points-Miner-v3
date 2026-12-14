@@ -17,9 +17,10 @@ export function streamerWithPoints(login: string, points: number | null): string
 }
 
 /**
- * "login • Категория". Если категории нет — просто login, без висящего "•".
+ * "login • Категория". Если категории нет — "login •" (точка остаётся,
+ * после неё ничего не пишем).
  */
 export function withGame(login: string, game?: string | null): string {
   const name = String(game ?? '').trim();
-  return name ? `${login} • ${name}` : login;
+  return name ? `${login} • ${name}` : `${login} •`;
 }

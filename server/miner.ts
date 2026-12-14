@@ -49,6 +49,8 @@ interface TrackedChannel {
   login: string;
   channelId: string;
   streamId: string | null;
+  /** Время начала текущего стрима (stream.createdAt) — для привязки стрика к стриму. */
+  startedAt: string | null;
   game: string | null;
   gameId: string | null;
 }
@@ -468,9 +470,26 @@ export class AccountRuntime {
     }
   }
 
-  /** Стрик уже получен сегодня — повторно канал не смотрим. */
-  private streakEarnedToday(login: string): boolean {
-    return Boolean(this.deps.points.streaks(this.account.id)[login.toLowerCase()]?.today);
+  /**
+   * WATCH_STREAK уже получен за текущий стрим канала (не за календарный день).
+   * Учитывает и сохранённый флаг, и последнее событие WATCH_STREAK после старта стрима.
+   */
+  isStreakAwarded(login: string): boolean {
+    const key = login.toLowerCase();
+    const channel = [...this.tracked.values()].find((item) => item.login.toLowerCase() === key);
+    const entry = this.deps.streaks.snapshot(this.account.id)[key];
+
+    if (channel?.startedAt) {
+      const startMs = Date.parse(channel.startedAt);
+      if (Number.isFinite(startMs)) {
+        const lastAt = this.deps.points.streaks(this.account.id)[key]?.lastAt;
+        if (!lastAt) return false;
+        const lastMs = Date.parse(lastAt);
+        if (Number.isFinite(lastMs)) return lastMs >= startMs;
+      }
+    }
+
+    return Boolean(channel?.streamId && entry?.streamId === channel.streamId && entry.awarded);
   }
 
   /** Считаем «досмотр» вышедшего в эфир канала: 7 минут хватает для бонуса. */
@@ -536,6 +555,7 @@ export class AccountRuntime {
           login: stream.login,
           channelId: stream.channelId,
           streamId: stream.streamId,
+          startedAt: stream.startedAt ?? null,
           game: stream.game,
           gameId: stream.gameId,
         },
@@ -547,10 +567,20 @@ export class AccountRuntime {
         .map((stream) => [stream.channelId, stream]),
     );
 
-    // WATCH_STREAK, уже полученный сегодня (по часовому поясу панели):
-    // если он есть — стрик не сбрасываем при окончании/смене стрима.
-    const streakToday = this.deps.points.streaks(this.account.id);
-    const awardedToday = (login: string) => Boolean(streakToday[login.toLowerCase()]?.today);
+    // Стрик привязан к стриму (streamId + времени начала), а не к календарному дню:
+    // WATCH_STREAK, полученный за текущий стрим, переживает и полночь, и рестарт.
+    const streakEvents = this.deps.points.streaks(this.account.id);
+    // null — нет данных о старте стрима, доверяем сохранённому флагу.
+    const awardedDuringStream = (login: string, startedAt: string | null): boolean | null => {
+      if (!startedAt) return null;
+      const startMs = Date.parse(startedAt);
+      if (!Number.isFinite(startMs)) return null;
+      const lastAt = streakEvents[login.toLowerCase()]?.lastAt;
+      if (!lastAt) return false;
+      const lastMs = Date.parse(lastAt);
+      if (!Number.isFinite(lastMs)) return null;
+      return lastMs >= startMs;
+    };
 
     // Закрываем стримы, которые закончились или сменили streamId.
     for (const [channelId, prev] of previous) {
@@ -561,7 +591,7 @@ export class AccountRuntime {
           this.account.id,
           prev.login,
           prev.streamId,
-          awardedToday(prev.login),
+          awardedDuringStream(prev.login, prev.startedAt),
         );
         if (res.reset) {
           log('warn', `[${this.account.username}] 🔥 стрик ${prev.login} сброшен: WATCH_STREAK не получен`, {
@@ -573,14 +603,16 @@ export class AccountRuntime {
       }
     }
 
-    // Новые стримы: если WATCH_STREAK сегодня так и не получили — счётчик обнуляется.
+    // Новые стримы: если WATCH_STREAK за стрим так и не получили — счётчик обнуляется.
     for (const channel of nextLive.values()) {
       if (!channel.streamId) continue;
+      const prev = previous.get(channel.channelId);
+      const awardedThisStream = awardedDuringStream(channel.login, channel.startedAt ?? null);
       const res = this.deps.streaks.onStreamStart(
         this.account.id,
         channel.login,
         channel.streamId,
-        awardedToday(channel.login),
+        awardedThisStream,
       );
       if (res.reset) {
         log('warn', `[${this.account.username}] 🔥 стрик ${channel.login} сброшен: пропущен стрим без WATCH_STREAK`, {
@@ -588,6 +620,15 @@ export class AccountRuntime {
           accountId: this.account.id,
           streamer: channel.login,
         });
+      }
+      // Новый стрим (или первый после старта панели) без бонуса — в очередь на стрик.
+      if (
+        prev?.streamId !== channel.streamId &&
+        awardedThisStream !== true &&
+        this.settingsFor(channel.login).watchStreak !== false &&
+        !this.streakPending.has(channel.channelId)
+      ) {
+        this.streakPending.set(channel.channelId, { since: Date.now(), watchedMs: 0 });
       }
     }
 
@@ -665,8 +706,8 @@ export class AccountRuntime {
 
     if (isLive) {
       // Канал только что вышел в эфир → ставим в очередь на стрик,
-      // но только если за сегодня он ещё не получен.
-      if (previous !== true && !this.streakEarnedToday(login)) {
+      // но только если за этот стрим бонус ещё не получен.
+      if (previous !== true && !this.isStreakAwarded(login) && !this.streakPending.has(channelId)) {
         this.streakPending.set(channelId, { since: now, watchedMs: 0 });
       }
 
@@ -675,7 +716,8 @@ export class AccountRuntime {
       // Стрим может мигать (рестарт/реклама) — не пишем «online» чаще раза в 15 минут.
       if (now - lastLogged > 15 * 60_000) {
         this.onlineLoggedAt.set(channelId, now);
-        log('success', `🥳 ${streamerWithPoints(login, points)} is Online!`, {
+        const streamGame = this.tracked.get(channelId)?.game ?? null;
+        log('success', `🥳 ${streamerWithPoints(withGame(login, streamGame), points)} is Online!`, {
           category: 'SYSTEM',
           accountId: this.account.id,
           streamer: login,
@@ -694,7 +736,8 @@ export class AccountRuntime {
 
       // Короткий обрыв (рестарт стрима) не считаем оффлайном в логе.
       if (now - lastLogged > 2 * 60_000) {
-        log('info', `😴 ${streamerWithPoints(login, points)} is Offline!`, {
+        const streamGame = this.tracked.get(channelId)?.game ?? null;
+        log('info', `😴 ${streamerWithPoints(withGame(login, streamGame), points)} is Offline!`, {
           category: 'SYSTEM',
           accountId: this.account.id,
           streamer: login,
@@ -831,7 +874,7 @@ export class AccountRuntime {
     const channel = this.tracked.get(earned.channelId);
     const login = channel?.login ?? earned.channelId;
     const game = String(channel?.game ?? '').trim();
-    const label = game ? `${login} • ${game}` : login;
+    const label = withGame(login, game);
     const reason = earned.reasonCode ?? 'UNKNOWN';
 
     this.deps.monitor.primeBalance(this.account.id, login, {
@@ -845,12 +888,7 @@ export class AccountRuntime {
     // Стрик получен — снимаем флаг (как watch_streak_missing=False в TCPM).
     if (earned.reasonCode === 'WATCH_STREAK') {
       const currentStreamId = this.tracked.get(earned.channelId)?.streamId ?? null;
-      const streak = this.deps.streaks.onAward(
-        this.account.id,
-        login,
-        currentStreamId,
-        this.streakEarnedToday(login),
-      );
+      const streak = this.deps.streaks.onAward(this.account.id, login, currentStreamId);
       if (streak.incremented) {
         log('success', `🔥 ${login}: стрик просмотра ${streak.count}`, {
           category: 'SYSTEM',
@@ -1505,6 +1543,12 @@ export class MinerManager {
   private syncChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: MinerDeps) {}
+
+  /** Получен ли WATCH_STREAK за текущий стрим канала (для ручной установки стрика). */
+  isStreakAwarded(accountId: string, login: string): boolean {
+    const runtime = this.runtimes.get(accountId);
+    return runtime ? runtime.isStreakAwarded(login) : false;
+  }
 
   /**
    * Сериализуем вызовы: sync() дёргается из device-flow, сохранения конфига

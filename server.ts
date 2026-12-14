@@ -1002,7 +1002,8 @@ async function pointsSummaryWithStreaks(accountId: string) {
   const merged: Record<string, { today: boolean; count: number }> = {};
 
   for (const [login, state] of Object.entries(current)) {
-    merged[login] = { today: Boolean(legacy[login]?.today), count: state.count };
+    // Галочка у стрика = WATCH_STREAK получен за текущий стрим (а не за дату).
+    merged[login] = { today: Boolean(state.awarded), count: state.count };
   }
   for (const [login, state] of Object.entries(legacy)) {
     if (!merged[login]) merged[login] = { today: Boolean(state.today), count: 0 };
@@ -1056,12 +1057,9 @@ app.post('/api/streaks/set', async (req: Request, res: Response) => {
     return;
   }
   await streaks.load();
-  await pointsStats.load();
-  const today = Boolean(
-    pointsStats.streaks(String(accountId))[String(login).toLowerCase()]?.today,
-  );
-  const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0, today);
-  res.json({ success: true, count: entry.count, awardedToday: today });
+  const awardedStream = miner.isStreakAwarded(String(accountId), String(login));
+  const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0, awardedStream);
+  res.json({ success: true, count: entry.count, awardedStream });
 });
 
 // ---------------------------------------------------------------- SSL

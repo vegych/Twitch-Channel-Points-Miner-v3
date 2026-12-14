@@ -85,14 +85,17 @@ export class StreakStore {
     return this.data[accountId]?.[login.toLowerCase()]?.count ?? 0;
   }
 
-  /** Ручная установка актуального значения. `awardedToday` — WATCH_STREAK уже был сегодня. */
-  setCount(accountId: string, login: string, count: number, awardedToday = false): ChannelStreak {
+  /**
+   * Ручная установка актуального значения.
+   * `awardedStream` — WATCH_STREAK уже получен за текущий стрим (не за календарный день).
+   */
+  setCount(accountId: string, login: string, count: number, awardedStream = false): ChannelStreak {
     const entry = this.entry(accountId, login);
     entry.count = Math.max(0, Math.floor(Number(count) || 0));
     if (entry.count === 0) {
       entry.awarded = false;
-    } else if (awardedToday) {
-      // Стрик уже получен сегодня: не сбрасываем его при окончании/смене стрима.
+    } else if (awardedStream) {
+      // Бонус за текущий стрим уже получен: не сбрасываем при его окончании/смене.
       entry.awarded = true;
     }
     entry.updatedAt = Date.now();
@@ -102,28 +105,31 @@ export class StreakStore {
 
   /**
    * Канал вышел в эфир с новым streamId.
-   * Если предыдущий стрим не получил WATCH_STREAK и сегодня его ещё не получали —
-   * стрик сгорает. Если WATCH_STREAK уже был сегодня, стрик сохраняется.
+   * Если предыдущий стрим не получил WATCH_STREAK — стрик сгорает.
+   * Стрик привязан к стриму (streamId), а не к календарному дню:
+   * стрим через полночь ничего не сбрасывает.
    */
-  onStreamStart(accountId: string, login: string, streamId: string, awardedToday = false): { reset: boolean; count: number } {
+  onStreamStart(accountId: string, login: string, streamId: string, awardedStream: boolean | null = null): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
     let reset = false;
 
     if (entry.streamId && entry.streamId !== streamId) {
-      if (!entry.awarded && !awardedToday && entry.count > 0) reset = true;
+      // Судьбу прошлого стрима решает его сохранённый флаг awarded.
+      if (!entry.awarded && entry.count > 0) reset = true;
       entry.count = reset ? 0 : entry.count;
       entry.streamId = streamId;
-      entry.awarded = awardedToday;
+      entry.awarded = awardedStream === true;
       entry.updatedAt = Date.now();
       this.scheduleSave();
     } else if (!entry.streamId) {
       entry.streamId = streamId;
-      entry.awarded = awardedToday;
+      entry.awarded = awardedStream === true;
       entry.updatedAt = Date.now();
       this.scheduleSave();
-    } else if (awardedToday && !entry.awarded) {
-      // Синхронизация после перезапуска/ручной установки: бонус за сегодня уже был.
-      entry.awarded = true;
+    } else if (awardedStream !== null && entry.awarded !== awardedStream) {
+      // Синхронизация по статистике WATCH_STREAK за текущий стрим
+      // (после перезапуска/ручной установки/стрима через полночь).
+      entry.awarded = awardedStream;
       entry.updatedAt = Date.now();
       this.scheduleSave();
     }
@@ -131,13 +137,14 @@ export class StreakStore {
     return { reset, count: entry.count };
   }
 
-  /** Стрим закончился. Стрик сгорает, только если WATCH_STREAK не был получен сегодня. */
-  onStreamEnd(accountId: string, login: string, streamId: string, awardedToday = false): { reset: boolean; count: number } {
+  /** Стрим закончился. Стрик сгорает, только если WATCH_STREAK не был получен за этот стрим. */
+  onStreamEnd(accountId: string, login: string, streamId: string, awardedStream: boolean | null = null): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
     let reset = false;
 
     if (entry.streamId === streamId) {
-      if (!entry.awarded && !awardedToday && entry.count > 0) {
+      const awarded = awardedStream === null ? entry.awarded : awardedStream;
+      if (!awarded && entry.count > 0) {
         reset = true;
         entry.count = 0;
       }
@@ -150,16 +157,16 @@ export class StreakStore {
     return { reset, count: entry.count };
   }
 
-  /** Получен WATCH_STREAK: +1, но не больше одного раза за streamId/день. */
-  onAward(accountId: string, login: string, streamId: string | null, awardedToday = false): { count: number; incremented: boolean } {
+  /** Получен WATCH_STREAK: +1, но не больше одного раза за streamId. */
+  onAward(accountId: string, login: string, streamId: string | null): { count: number; incremented: boolean } {
     const entry = this.entry(accountId, login);
 
     if (streamId && entry.streamId && entry.streamId !== streamId) {
       // Событие пришло уже для нового стрима: старую попытку закрываем,
-      // но если стрик уже получен сегодня — не обнуляем.
-      if (!entry.awarded && !awardedToday && entry.count > 0) entry.count = 0;
+      // если за неё не было бонуса.
+      if (!entry.awarded && entry.count > 0) entry.count = 0;
       entry.streamId = streamId;
-      entry.awarded = awardedToday;
+      entry.awarded = false;
     }
 
     if (entry.awarded) return { count: entry.count, incremented: false };
