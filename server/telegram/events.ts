@@ -13,6 +13,8 @@ export function classifyTelegramEvent(event: any): string | null {
   const level = String(event?.level ?? 'info').toLowerCase();
 
   if (event?.mention) return 'CHAT_MENTION';
+  // Обновления шлём всегда: это системное уведомление, а не спам аккаунта.
+  if (event?.updateAvailable) return null;
   // Новые события ставок помечаются явно — надёжнее, чем разбор текста.
   if (event?.betEvent) return String(event.betEvent);
 

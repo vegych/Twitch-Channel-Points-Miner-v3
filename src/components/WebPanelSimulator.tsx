@@ -579,6 +579,33 @@ export const WebPanelSimulator: React.FC = () => {
   // Hot-Reload Live API Sync state
   const [hotReloadActive] = useState<boolean>(true);
   const [liveSyncMessage, setLiveSyncMessage] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{
+    current?: string;
+    latest?: string | null;
+    url?: string | null;
+    available?: boolean;
+    checkedAt?: number;
+    error?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadUpdateInfo = async () => {
+      try {
+        const res = await fetch("/api/updates");
+        const data = await res.json();
+        if (!cancelled && data?.success) setUpdateInfo(data);
+      } catch {
+        // проверка обновлений не должна мешать панели
+      }
+    };
+    void loadUpdateInfo();
+    const timer = setInterval(loadUpdateInfo, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   // Top Main Chart Controls (STRICTLY ACCOUNT TOTAL POINTS CHART)
   const [showAnnotations] = useState<boolean>(true);
@@ -2880,6 +2907,17 @@ export const WebPanelSimulator: React.FC = () => {
                 [{window.location.protocol === "https:" ? "HTTPS" : "HTTP"}]
               </span>
               <span className="text-slate-500">v{__APP_VERSION__}</span>
+              {updateInfo?.available && updateInfo.url && (
+                <a
+                  href={updateInfo.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Доступно обновление v${updateInfo.latest}`}
+                  className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 font-mono font-bold transition"
+                >
+                  ⬆ v{updateInfo.latest}
+                </a>
+              )}
             </div>
           </div>
 

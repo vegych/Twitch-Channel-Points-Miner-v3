@@ -41,6 +41,7 @@ import { TelegramBot } from './server/telegram/bot';
 import { createTelegramHandlers } from './server/telegram/handlers';
 import { classifyTelegramEvent } from './server/telegram/events';
 import { normalizeLanguage } from './server/i18n';
+import { getUpdateInfo, startUpdateChecks } from './server/updates';
 
 // Портативная сборка (pkg/SEA) запускается как .exe: данные и .env лежат
 // рядом с исполняемым файлом, а не в текущем каталоге проводника.
@@ -162,6 +163,9 @@ if (telegramBot.enabled) {
   // В Telegram/панель эту служебную строку не отправляем — только в journal.
   console.log(`[telegram] бот запущен${process.env.TELEGRAM_CHAT_ID ? '' : ' (без chat_id)'}`);
 }
+
+// Проверка обновлений: первая через 10 секунд, дальше раз в 6 часов.
+startUpdateChecks(ROOT);
 
 // ---------------------------------------------------------------- авторизация
 
@@ -977,6 +981,10 @@ async function ensureSelfSignedCert() {
 }
 
 // ---------------------------------------------------------------- health
+
+app.get('/api/updates', (_req: Request, res: Response) => {
+  res.json({ success: true, ...getUpdateInfo() });
+});
 
 app.get('/api/health', async (_req: Request, res: Response) => {
   const config = await store.read();

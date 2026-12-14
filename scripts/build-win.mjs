@@ -30,6 +30,7 @@ const copy = (from, to = from) => {
 
 copy('dist');
 copy('.env.example');
+copy('package.json');
 copy('README.md');
 copy('README.ru.md');
 

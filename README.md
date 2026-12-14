@@ -255,6 +255,16 @@ The global proxy in **Settings → Priority & IRC** is used by accounts without 
 - Cloudflare Tunnel is a separate process and is not affected.
 - SOCKS5/VLESS are not accepted directly: run sing-box/Xray and point the field to its local HTTP inbound, e.g. `http://127.0.0.1:1081`.
 
+## Updates
+
+The panel checks the latest stable GitHub release on startup and every 6 hours.
+
+- When a newer version appears, a single message is sent to Telegram and written to the panel log:
+  `🔔 Update available v1.2.2 (installed v1.2.1): <release link>`
+- The notification is sent once per version; the mark is stored in `updates.json` and survives restarts.
+- A green `⬆ vX.Y.Z` badge appears next to the current version in the panel header and links to the release.
+- The check goes through the global proxy when configured and retries directly if the proxy is unavailable.
+
 ## Credits and borrowed ideas
 
 This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:
