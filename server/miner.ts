@@ -215,7 +215,11 @@ export class AccountRuntime {
     // Держим пару каналов фиксированной, пока не истечёт окно просмотра:
     // Twitch засчитывает только непрерывные минуты, а не «перескоки» раз в 20 с.
     const now = Date.now();
-    let targets = this.currentTargets.filter((target) => this.online.get(target.channelId) && target.streamId);
+    let targets = this.currentTargets.filter((target) => {
+      if (!this.online.get(target.channelId) || !target.streamId) return false;
+      // Стрим мог перезапуститься: старый streamId/токен даёт 404 на сегментах.
+      return this.tracked.get(target.channelId)?.streamId === target.streamId;
+    });
 
     if (now >= this.targetsUntil || targets.length < this.currentTargets.length) {
       targets = this.pickWatchTargets();

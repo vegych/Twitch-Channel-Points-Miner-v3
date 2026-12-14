@@ -89,15 +89,32 @@ export class WatchService {
     const segments = playlistUrls(variantText).slice(-MAX_CHUNKS);
     if (segments.length === 0) return { ok: false, reason: 'в варианте нет сегментов' };
 
+    // Один исчезнувший сегмент (404 на краю live-edge) не должен отменять
+    // весь просмотр: Twitch всё равно засчитывает остальные запросы.
+    let okSegments = 0;
+    let lastSegmentError = '';
+
     for (const segmentUrl of segments) {
-      const segment = await request(
-        segmentUrl,
-        { method: 'HEAD', headers: { 'User-Agent': USER_AGENT } },
-        { timeoutMs: 15_000, retries: 0 },
-      );
-      if (segment.status !== 200 && segment.status !== 206) {
-        return { ok: false, reason: `segment ${segment.status}` };
+      try {
+        const segment = await request(
+          segmentUrl,
+          { method: 'HEAD', headers: { 'User-Agent': USER_AGENT } },
+          { timeoutMs: 15_000, retries: 0 },
+        );
+        if (segment.status === 200 || segment.status === 206) {
+          okSegments += 1;
+        } else {
+          lastSegmentError = `segment ${segment.status}`;
+        }
+      } catch (err) {
+        lastSegmentError = `segment: ${(err as Error).message}`;
       }
+    }
+
+    if (okSegments === 0) {
+      // Все сегменты отвалились — сессия/плейлист устарели, пересоздадим.
+      this.sessions.delete(key);
+      return { ok: false, reason: lastSegmentError || 'ни один сегмент не ответил' };
     }
 
     const payload = [
