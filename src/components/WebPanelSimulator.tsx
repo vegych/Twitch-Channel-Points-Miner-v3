@@ -535,7 +535,7 @@ export const WebPanelSimulator: React.FC = () => {
 
   // Active Tab inside panel
   const [activeSettingsSection, setActiveSettingsSection] = useState<
-    "accounts" | "priority" | "betting" | "ssl" | "blacklist" | "antidetect" | "telegram" | "script"
+    "accounts" | "priority" | "betting" | "ssl" | "blacklist" | "antidetect" | "telegram" | "system" | "script"
   >("accounts");
 
   // Canonical Twitch Miner Original Settings (Priority, IRC Presence, Streamer Automation)
@@ -861,8 +861,26 @@ export const WebPanelSimulator: React.FC = () => {
     copied: false,
   });
 
+  const resetDeviceFlow = () => {
+    setDeviceFlow({
+      loading: false,
+      userCode: "",
+      deviceCode: "",
+      verificationUri: "https://www.twitch.tv/activate",
+      status: "idle",
+      copied: false,
+    });
+  };
+
   const handleStartDeviceFlow = async () => {
-    setDeviceFlow((prev) => ({ ...prev, loading: true, status: "waiting", error: undefined }));
+    setDeviceFlow({
+      loading: true,
+      userCode: "",
+      deviceCode: "",
+      verificationUri: "https://www.twitch.tv/activate",
+      status: "idle",
+      copied: false,
+    });
     try {
       const res = await fetch("/api/twitch/device-flow/start", { method: "POST" });
       const data = await res.json();
@@ -1000,7 +1018,8 @@ export const WebPanelSimulator: React.FC = () => {
           }, 300);
           setTimeout(() => {
             setShowAddAccountModal(false);
-            setDeviceFlow((prev) => ({ ...prev, status: "idle" }));
+            resetDeviceFlow();
+            setNewAccToken("");
           }, 1500);
           return;
         }
@@ -1191,6 +1210,98 @@ export const WebPanelSimulator: React.FC = () => {
   const [showAddAccountModal, setShowAddAccountModal] = useState<boolean>(false);
   const [newAccUsername, setNewAccUsername] = useState<string>("");
   const [newAccProxy, setNewAccProxy] = useState<string>("");
+
+  /** Каждое открытие модалки — новая сессия device flow и новый код. */
+  const openAddAccountModal = () => {
+    resetDeviceFlow();
+    setNewAccAuthMethod("device");
+    setNewAccUsername("");
+    setNewAccToken("");
+    setShowAddAccountModal(true);
+    void handleStartDeviceFlow();
+  };
+
+  const closeAddAccountModal = () => {
+    resetDeviceFlow();
+    setShowAddAccountModal(false);
+  };
+
+  // ---------------------------------------------------- система: импорт и логи
+  const [diagnosticsText, setDiagnosticsText] = useState<string | null>(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const isAndroidApp = typeof window !== "undefined" && Boolean((window as any).Android);
+
+  const handleLoadDiagnostics = async () => {
+    setDiagnosticsLoading(true);
+    try {
+      const res = await fetch("/api/diagnostics");
+      const data = await res.json();
+      setDiagnosticsText(data?.text || data?.error || "Нет данных");
+    } catch (err: any) {
+      setDiagnosticsText(`Не удалось получить диагностику: ${err?.message || err}`);
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  };
+
+  const handleImportFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const files = Array.from(input.files ?? []);
+    if (files.length === 0) return;
+    setImportStatus("Импорт…");
+    try {
+      const readText = (file: File) =>
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+          reader.readAsText(file);
+        });
+
+      const payloadFiles = [];
+      for (const file of files) {
+        let name = file.name;
+        if ([".env", "env.txt", "miner.env", "twitch-miner.env"].includes(name)) name = ".env";
+        payloadFiles.push({ name, data: await readText(file) });
+      }
+      const res = await fetch("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: payloadFiles }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setImportStatus(
+          `Импортировано файлов: ${data.written}. Перезапустите движок, чтобы применить.` +
+            (data.skipped?.length ? ` Пропущено: ${data.skipped.join(", ")}` : ""),
+        );
+      } else {
+        setImportStatus(data.error || "Не удалось импортировать файлы");
+      }
+    } catch (err: any) {
+      setImportStatus(`Ошибка импорта: ${err?.message || err}`);
+    } finally {
+      input.value = "";
+    }
+  };
+
+  const handleBatterySettings = () => {
+    const api = (window as any).Android;
+    if (api?.openBatterySettings) api.openBatterySettings();
+    else setImportStatus("Настройки батареи доступны в Android-приложении.");
+  };
+
+  const handleRestartEngine = () => {
+    const api = (window as any).Android;
+    if (api?.restartEngine) {
+      setImportStatus("Перезапускаю движок…");
+      api.restartEngine();
+    } else {
+      setImportStatus("Перезапустите приложение или сервис вручную.");
+    }
+  };
 
   // Telegram settings & Interactive Bot Simulator State
   const [tgToken, setTgToken] = useState("123456789:ABCdefGHI...");
@@ -1555,7 +1666,7 @@ export const WebPanelSimulator: React.FC = () => {
     setNewAccProxy("");
     setNewAccToken("");
     setNewAccFollowsInput("");
-    setShowAddAccountModal(false);
+    closeAddAccountModal();
 
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const logEntries = [
@@ -2281,22 +2392,22 @@ export const WebPanelSimulator: React.FC = () => {
   // Account History Point Calculations (Safe for empty accounts)
   // 2. MAIN PANEL SCREEN
   return (
-    <div className="space-y-6 text-slate-200">
+    <div className="space-y-4 sm:space-y-6 text-slate-200">
       {/* Top Main Browser Shell */}
       <div className="rounded-2xl bg-slate-950 border border-purple-900/50 shadow-2xl overflow-hidden">
         {/* Header Bar */}
-        <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="bg-slate-900 border-b border-slate-800 px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
-            <span className="w-3 h-3 rounded-full bg-rose-500/80 inline-block" />
-            <span className="w-3 h-3 rounded-full bg-amber-500/80 inline-block" />
-            <span className="w-3 h-3 rounded-full bg-emerald-500/80 inline-block" />
-            <div className="ml-2 px-3 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300 flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-rose-500/80 hidden sm:inline-block" />
+            <span className="w-3 h-3 rounded-full bg-amber-500/80 hidden sm:inline-block" />
+            <span className="w-3 h-3 rounded-full bg-emerald-500/80 hidden sm:inline-block" />
+            <div className="sm:ml-2 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] sm:text-xs font-mono text-slate-300 flex items-center gap-2">
               {window.location.protocol === "https:" ? (
                 <Lock className="w-3 h-3 text-emerald-400" />
               ) : (
                 <Unlock className="w-3 h-3 text-amber-400" />
               )}
-              <span>{window.location.host}</span>
+              <span className="truncate max-w-[150px] sm:max-w-none">{window.location.host}</span>
               <span className={window.location.protocol === "https:" ? "text-emerald-400 text-[10px] font-bold" : "text-amber-400 text-[10px] font-bold"}>
                 [{window.location.protocol === "https:" ? "HTTPS" : "HTTP"}]
               </span>
@@ -3353,7 +3464,7 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2">
+              <div className="flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">
                 {[
                   { id: "accounts", label: "👥 Аккаунты" },
                   { id: "priority", label: "🎯 Приоритет & IRC" },
@@ -3361,11 +3472,12 @@ export const WebPanelSimulator: React.FC = () => {
                   { id: "blacklist", label: "🚫 Блок-Лист" },
                   { id: "antidetect", label: "⏱️ Anti-Detect" },
                   { id: "telegram", label: "🤖 Telegram" },
+                  { id: "system", label: "⚙️ Система" },
                 ].map((sec) => (
                   <button
                     key={sec.id}
                     onClick={() => setActiveSettingsSection(sec.id as any)}
-                    className={`p-2.5 rounded-xl text-xs font-bold transition-all text-center cursor-pointer border ${
+                    className={`shrink-0 whitespace-nowrap p-2.5 rounded-xl text-xs font-bold transition-all text-center cursor-pointer border sm:shrink ${
                       activeSettingsSection === sec.id
                         ? "bg-purple-600 text-white border-purple-500 shadow-md shadow-purple-900/30"
                         : "bg-slate-900 text-slate-400 border-slate-800 hover:text-white"
@@ -3377,20 +3489,20 @@ export const WebPanelSimulator: React.FC = () => {
               </div>
 
               {/* Persistent Configuration Storage Banner (config.json on server) */}
-              <div className="p-4 rounded-xl bg-slate-900 border border-purple-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/40 flex items-center justify-center text-purple-400 shrink-0">
-                    <FileText className="w-5 h-5" />
+              <div className="p-3 rounded-xl bg-slate-900 border border-purple-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-lg">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-purple-600/20 border border-purple-500/40 flex items-center justify-center text-purple-400 shrink-0">
+                    <FileText className="w-4 h-4" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-extrabold text-white text-sm">Хранилище настроек (Отдельный файл):</span>
-                      <code className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-purple-300 font-mono text-xs">
-                        /root/twitch-miner/config.json
+                      <span className="font-extrabold text-white text-xs">Хранилище настроек</span>
+                      <code className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-purple-300 font-mono text-[10px]">
+                        config.json
                       </code>
                     </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Аккаунты, прокси и настройки ставок сохраняются в <code>config.json</code> на диске. При обновлении скриптов ваши настройки не сбросятся.
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Аккаунты, прокси и ставки сохраняются на диск и не сбрасываются при обновлении.
                     </p>
                   </div>
                 </div>
@@ -3405,18 +3517,18 @@ export const WebPanelSimulator: React.FC = () => {
                     type="button"
                     onClick={() => saveConfigToServer()}
                     disabled={isSavingConfig}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 shadow transition cursor-pointer"
                   >
-                    <Save className="w-4 h-4" />
-                    <span>{isSavingConfig ? "Сохранение..." : "💾 Сохранить в config.json"}</span>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingConfig ? "Сохранение..." : "💾 Сохранить"}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       loadServerConfig();
-                      notifyHotReload("Настройки перезагружены из /root/twitch-miner/config.json");
+                      notifyHotReload("Настройки перезагружены из config.json");
                     }}
-                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-xs flex items-center gap-1 border border-slate-700 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-[11px] flex items-center gap-1 border border-slate-700 cursor-pointer"
                     title="Перезагрузить с диска"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
@@ -3439,7 +3551,7 @@ export const WebPanelSimulator: React.FC = () => {
                       </p>
                     </div>
                     <button
-                      onClick={() => setShowAddAccountModal(true)}
+                      onClick={() => openAddAccountModal()}
                       className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-purple-900/30 cursor-pointer transition-all"
                     >
                       <Plus className="w-4 h-4" />
@@ -5365,6 +5477,125 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               )}
 
+              {activeSettingsSection === "system" && (
+                <div className="space-y-4 bg-slate-900/80 border border-slate-800 p-4 sm:p-6 rounded-2xl">
+                  <div className="border-b border-slate-800 pb-3">
+                    <h4 className="font-bold text-white text-lg sm:text-xl flex items-center gap-2">
+                      <Cpu className="w-5 h-5 text-purple-400" />
+                      <span>Система, данные и диагностика</span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Telegram-логи, импорт данных с ПК, батарея и логи движка.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-bold text-white">
+                        🤖 Telegram-логи
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Токен бота, chat id и фильтры событий.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSettingsSection("telegram")}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                      >
+                        Открыть Telegram
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-bold text-white">
+                        🔋 Батарея и фон
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Отключить оптимизацию батареи, чтобы Android не убивал движок.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleBatterySettings}
+                        disabled={!isAndroidApp}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                      >
+                        {isAndroidApp ? "Настройки батареи" : "Только в Android"}
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 md:col-span-2">
+                      <div className="flex items-center gap-2 text-sm font-bold text-white">
+                        📥 Импорт данных с ПК
+                      </div>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Выберите <code>config.json</code>, <code>points.json</code>, <code>bets.json</code>,{" "}
+                        <code>channel-history.json</code>, <code>logs.json</code> и <code>.env</code>. Если
+                        файловый менеджер не показывает <code>.env</code>, переименуйте его в <code>env.txt</code>.
+                      </p>
+                      <input
+                        ref={importInputRef}
+                        type="file"
+                        multiple
+                        accept="*/*"
+                        onChange={handleImportFiles}
+                        className="hidden"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => importInputRef.current?.click()}
+                          className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Выбрать файлы
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRestartEngine}
+                          className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Перезапустить движок
+                        </button>
+                      </div>
+                      {importStatus && (
+                        <p className="text-[11px] text-emerald-300 font-mono break-words">{importStatus}</p>
+                      )}
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 md:col-span-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 text-sm font-bold text-white">
+                          🩺 Диагностика
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={handleLoadDiagnostics}
+                            disabled={diagnosticsLoading}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                          >
+                            {diagnosticsLoading ? "Загрузка…" : "Показать логи"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                          >
+                            Обновить страницу
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Логи движка, ошибки запуска и crash-логи.
+                      </p>
+                      {diagnosticsText && (
+                        <pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-black/40 border border-slate-800 p-3 text-[10px] leading-relaxed text-slate-300 font-mono whitespace-pre-wrap break-words">
+                          {diagnosticsText}
+                        </pre>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
 
             </div>
@@ -5388,7 +5619,7 @@ export const WebPanelSimulator: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setShowAddAccountModal(false)}
+                onClick={() => closeAddAccountModal()}
                 className="text-slate-400 hover:text-white text-xs font-mono"
               >
                 ✕
@@ -5406,8 +5637,8 @@ export const WebPanelSimulator: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setNewAccAuthMethod("device");
-                      if (deviceFlow.status === "idle") {
-                        handleStartDeviceFlow();
+                      if (deviceFlow.status === "idle" || deviceFlow.status === "error") {
+                        void handleStartDeviceFlow();
                       }
                     }}
                     className={`p-2 rounded-xl text-[11px] font-bold border transition-all text-center cursor-pointer ${
@@ -5421,7 +5652,10 @@ export const WebPanelSimulator: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setNewAccAuthMethod("cookie")}
+                    onClick={() => {
+                      resetDeviceFlow();
+                      setNewAccAuthMethod("cookie");
+                    }}
                     className={`p-2 rounded-xl text-[11px] font-bold border transition-all text-center cursor-pointer ${
                       newAccAuthMethod === "cookie"
                         ? "bg-purple-600 text-white border-purple-400 shadow"
@@ -5433,7 +5667,10 @@ export const WebPanelSimulator: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setNewAccAuthMethod("oauth")}
+                    onClick={() => {
+                      resetDeviceFlow();
+                      setNewAccAuthMethod("oauth");
+                    }}
                     className={`p-2 rounded-xl text-[11px] font-bold border transition-all text-center cursor-pointer ${
                       newAccAuthMethod === "oauth"
                         ? "bg-purple-600 text-white border-purple-400 shadow"
@@ -5675,7 +5912,7 @@ export const WebPanelSimulator: React.FC = () => {
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddAccountModal(false)}
+                  onClick={() => closeAddAccountModal()}
                   className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs font-bold cursor-pointer transition-colors"
                 >
                   Отмена

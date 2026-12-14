@@ -2,6 +2,7 @@ package ru.vegych.twitchminer
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -11,20 +12,18 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
-import android.provider.OpenableColumns
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -34,7 +33,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -48,47 +46,69 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences(MinerService.PREFS, Context.MODE_PRIVATE) }
     private val baseUrl = "http://127.0.0.1:3000"
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
-    private val importLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNullOrEmpty()) return@registerForActivityResult
-        var copied = 0
-        for (uri in uris) {
-            if (copyImportedFile(uri)) copied += 1
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        val uris = mutableListOf<Uri>()
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val clip = data?.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+            } else {
+                data?.data?.let { uris.add(it) }
+            }
         }
-        Toast.makeText(this, "Импортировано файлов: $copied", Toast.LENGTH_LONG).show()
-        if (copied > 0) {
-            AlertDialog.Builder(this)
-                .setTitle("Импорт завершён")
-                .setMessage(
-                    "Данные сохранены. Чтобы движок перечитал config.json и .env, " +
-                        "закройте приложение полностью и откройте снова.",
-                )
-                .setPositiveButton("Закрыть приложение") { _, _ ->
-                    finishAffinity()
-                    Process.killProcess(Process.myPid())
+        callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    /** Мост для кнопок в веб-настройках: батарея и перезапуск движка. */
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun openBatterySettings() {
+            runOnUiThread { this@MainActivity.openBatterySettings() }
+        }
+
+        @JavascriptInterface
+        fun restartEngine() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(this@MainActivity, MinerService::class.java)
+                        .setAction(MinerService.ACTION_RESTART)
+                    ContextCompat.startForegroundService(this@MainActivity, intent)
+                } catch (_: Throwable) {
+                    // Ниже всё равно попробуем запустить заново.
                 }
-                .setNegativeButton("Позже", null)
-                .show()
+
+                Handler(Looper.getMainLooper()).postDelayed({
+                    startMinerService()
+                    loadAttempts = 0
+                    loginAndLoad()
+                }, 1600)
+            }
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = getString(R.string.app_name)
 
         val root = FrameLayout(this)
         webView = WebView(this)
-        progress = ProgressBar(this).apply {
-            visibility = ProgressBar.VISIBLE
-        }
+        progress = ProgressBar(this).apply { visibility = ProgressBar.VISIBLE }
         errorView = TextView(this).apply {
             setTextColor(Color.parseColor("#FCA5A5"))
             gravity = Gravity.CENTER
             textSize = 14f
             visibility = TextView.GONE
+            setPadding(48, 24, 48, 24)
+            setOnClickListener { showDiagnostics() }
         }
 
         root.addView(
@@ -125,7 +145,29 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             mediaPlaybackRequiresUserGesture = false
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.addJavascriptInterface(AndroidBridge(), "Android")
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: WebChromeClient.FileChooserParams?,
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                return try {
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (_: Throwable) {
+                    this@MainActivity.filePathCallback = null
+                    filePathCallback?.onReceiveValue(null)
+                    false
+                }
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 progress.visibility = ProgressBar.GONE
@@ -143,8 +185,9 @@ class MainActivity : AppCompatActivity() {
                     view?.postDelayed({ loadPanel() }, 1500)
                 } else {
                     progress.visibility = ProgressBar.GONE
-                    errorView.text = "Не удалось подключиться к локальному серверу.\n" +
-                        "Проверьте уведомление «Twitch Miner» и откройте приложение снова."
+                    errorView.text = "Локальный сервер не запустился.\n\n" +
+                        readDiagnostics().take(1500) +
+                        "\n\nНажмите, чтобы открыть диагностику."
                     errorView.visibility = TextView.VISIBLE
                 }
             }
@@ -177,42 +220,6 @@ class MainActivity : AppCompatActivity() {
         if (loadedOnce && webView.url.isNullOrBlank()) loginAndLoad()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Настройка Telegram")
-        menu.add(0, 2, 1, "Импорт данных с ПК")
-        menu.add(0, 3, 2, "Обновить страницу")
-        menu.add(0, 4, 3, "Настройки батареи")
-        menu.add(0, 5, 4, "Диагностика")
-        return true
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            1 -> {
-                showTelegramDialog()
-                true
-            }
-            2 -> {
-                importLauncher.launch(arrayOf("*/*"))
-                true
-            }
-            3 -> {
-                loadAttempts = 0
-                loginAndLoad()
-                true
-            }
-            4 -> {
-                openBatterySettings()
-                true
-            }
-            5 -> {
-                showDiagnostics()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
@@ -236,8 +243,9 @@ class MainActivity : AppCompatActivity() {
             if (!serverUp) {
                 runOnUiThread {
                     progress.visibility = ProgressBar.GONE
-                    errorView.text = "Локальный сервер не запустился.\n" +
-                        "Откройте меню → «Диагностика»."
+                    errorView.text = "Локальный сервер не запустился.\n\n" +
+                        readDiagnostics().take(1500) +
+                        "\n\nНажмите, чтобы открыть диагностику."
                     errorView.visibility = TextView.VISIBLE
                 }
                 return@Thread
@@ -272,7 +280,7 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl(baseUrl)
     }
 
-    // ------------------------------------------------------------- настройки
+    // ----------------------------------------------------- аварийная диагностика
 
     private fun showDiagnostics() {
         val textView = TextView(this).apply {
@@ -295,20 +303,11 @@ class MainActivity : AppCompatActivity() {
         val dir = File(filesDir, "data")
         val builder = StringBuilder()
         try {
-            val error = File(dir, "miner-error.txt")
-            if (error.exists()) {
-                builder.appendLine("=== miner-error.txt ===")
-                builder.appendLine(error.readText().takeLast(8000))
-            }
-            val nodeLog = File(dir, "node.log")
-            if (nodeLog.exists()) {
-                builder.appendLine("=== node.log (хвост) ===")
-                builder.appendLine(nodeLog.readText().takeLast(12000))
-            }
-            val crash = File(dir, "crash.txt")
-            if (crash.exists()) {
-                builder.appendLine("=== crash.txt ===")
-                builder.appendLine(crash.readText().takeLast(8000))
+            for (name in listOf("miner-error.txt", "node.log", "crash.txt")) {
+                val file = File(dir, name)
+                if (!file.exists()) continue
+                builder.appendLine("=== $name ===")
+                builder.appendLine(file.readText().takeLast(10000))
             }
         } catch (t: Throwable) {
             builder.appendLine("Не удалось прочитать логи: ${t.message}")
@@ -318,6 +317,8 @@ class MainActivity : AppCompatActivity() {
         }
         return builder.toString()
     }
+
+    // ------------------------------------------------------------- настройки
 
     private fun showBatteryNotice() {
         AlertDialog.Builder(this)
@@ -356,108 +357,6 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 Toast.makeText(this, "Откройте настройки батареи вручную", Toast.LENGTH_LONG).show()
             }
-        }
-    }
-
-    private fun showTelegramDialog() {
-        val envFile = File(File(filesDir, "data"), ".env")
-        val lines = if (envFile.exists()) envFile.readLines().toMutableList() else mutableListOf()
-
-        fun value(key: String): String = lines
-            .firstOrNull { it.trimStart().startsWith("$key=") }
-            ?.substringAfter('=')
-            ?.trim()
-            ?.trim('"')
-            .orEmpty()
-
-        val token = EditText(this).apply {
-            hint = "Bot token"
-            setText(value("TELEGRAM_BOT_TOKEN"))
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-        }
-        val chatId = EditText(this).apply {
-            hint = "Chat ID"
-            setText(value("TELEGRAM_CHAT_ID"))
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
-            addView(token)
-            addView(chatId)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Telegram-логи")
-            .setMessage(
-                "Бот будет только присылать логи получения очков и дропсов. " +
-                    "Управление остаётся в локальном интерфейсе. После сохранения закройте " +
-                    "приложение полностью и откройте снова.",
-            )
-            .setView(box)
-            .setPositiveButton("Сохранить") { _, _ ->
-                lines.removeAll {
-                    it.trimStart().startsWith("TELEGRAM_BOT_TOKEN=") ||
-                        it.trimStart().startsWith("TELEGRAM_CHAT_ID=")
-                }
-                if (token.text.toString().isNotBlank()) {
-                    lines.add("TELEGRAM_BOT_TOKEN=${token.text.toString().trim()}")
-                }
-                if (chatId.text.toString().isNotBlank()) {
-                    lines.add("TELEGRAM_CHAT_ID=${chatId.text.toString().trim()}")
-                }
-                envFile.parentFile?.mkdirs()
-                FileOutputStream(envFile, false).use { out ->
-                    out.write(lines.joinToString("\n").trimEnd().plus("\n").toByteArray())
-                }
-                Toast.makeText(this, "Сохранено. Перезапустите приложение.", Toast.LENGTH_LONG).show()
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun copyImportedFile(uri: Uri): Boolean {
-        val name = displayName(uri) ?: return false
-        val targetName = when (name) {
-            ".env", "env.txt", "miner.env", "twitch-miner.env" -> ".env"
-            else -> name
-        }
-        val allowed = setOf(
-            "config.json",
-            "points.json",
-            "bets.json",
-            "channel-history.json",
-            "logs.json",
-            "updates.json",
-        )
-        if (targetName != ".env" && targetName !in allowed) {
-            Toast.makeText(this, "Пропущен файл: $name", Toast.LENGTH_SHORT).show()
-            return false
-        }
-        return try {
-            val dir = File(filesDir, "data").apply { mkdirs() }
-            contentResolver.openInputStream(uri).use { input ->
-                if (input == null) return false
-                FileOutputStream(File(dir, targetName)).use { output ->
-                    input.copyTo(output, 64 * 1024)
-                }
-            }
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun displayName(uri: Uri): String? {
-        return try {
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
-            }
-        } catch (_: Exception) {
-            uri.lastPathSegment
         }
     }
 

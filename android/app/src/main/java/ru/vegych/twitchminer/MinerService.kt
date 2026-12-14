@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -32,6 +34,7 @@ class MinerService : Service() {
         const val NOTIFICATION_ID = 1001
         const val PREFS = "miner_prefs"
         const val KEY_ASSET_VERSION = "asset_version"
+        const val ACTION_RESTART = "ru.vegych.twitchminer.action.RESTART"
 
         @Volatile
         private var nodeStarted = false
@@ -56,6 +59,19 @@ class MinerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RESTART) {
+            // Перезапуск движка: гасим процесс :miner, MainActivity поднимет сервис заново.
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Throwable) {
+            }
+            stopSelf()
+            Handler(Looper.getMainLooper()).postDelayed({
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 300)
+            return START_NOT_STICKY
+        }
+
         if (!nodeStarted) {
             nodeStarted = true
             File(File(filesDir, "data"), "miner-error.txt").delete()

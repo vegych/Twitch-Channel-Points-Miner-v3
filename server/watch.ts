@@ -42,6 +42,8 @@ export interface WatchTarget {
 export interface WatchResult {
   ok: boolean;
   reason?: string;
+  /** Просмотр засчитан по HLS, но spade-событие не отправилось. */
+  warning?: string;
 }
 
 export class WatchService {
@@ -164,12 +166,15 @@ export class WatchService {
     });
 
     if (spade.status === 0) {
-      return { ok: false, reason: `spade недоступен (${spade.text})` };
+      // HLS-сегменты уже запрошены: Twitch засчитывает просмотр и дропсы
+      // по ним. spade — телеметрия; если провайдер режет AWS/spade, не
+      // валим весь просмотр, а продолжаем с предупреждением.
+      return { ok: true, warning: `spade недоступен (${spade.text}) — смотрю по HLS` };
     }
 
     // Twitch отвечает 204 No Content, когда событие принято.
     if (spade.status !== 204 && spade.status !== 200) {
-      return { ok: false, reason: `spade ${spade.status}` };
+      return { ok: true, warning: `spade ${spade.status} — смотрю по HLS` };
     }
     return { ok: true };
   }

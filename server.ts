@@ -61,7 +61,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 /** По умолчанию localhost: наружу панель отдаёт только туннель/nginx. */
 const HOST = process.env.HOST ?? '127.0.0.1';
 
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '16mb' }));
 
 // ---------------------------------------------------------------- инфраструктура
 
@@ -338,6 +338,78 @@ app.post('/api/config', async (req: Request, res: Response) => {
     void miner.sync().then(() => miner.refreshLiveChannels());
   } catch (err) {
     fail(res, 500, `Не удалось записать config.json: ${errorMessage(err)}`);
+  }
+});
+
+// ---------------------------------------------------------------- диагностика
+// Логи движка (Android пишет их в data/, Linux/Windows — logs.json).
+app.get('/api/diagnostics', async (_req: Request, res: Response) => {
+  const parts: string[] = [];
+  for (const name of ['miner-error.txt', 'crash.txt', 'node.log', 'logs.json']) {
+    try {
+      const text = await fs.promises.readFile(path.join(ROOT, name), 'utf8');
+      if (text.trim()) parts.push(`=== ${name} ===\n${text.slice(-12000)}`);
+    } catch {
+      // файла нет — пропускаем
+    }
+  }
+  res.json({
+    success: true,
+    platform: process.platform,
+    text: parts.join('\n\n') || 'Логов диагностики пока нет.',
+  });
+});
+
+// ---------------------------------------------------------------- импорт данных
+app.post('/api/import', async (req: Request, res: Response) => {
+  try {
+    const incoming = Array.isArray(req.body?.files) ? req.body.files : [];
+    if (incoming.length === 0) {
+      fail(res, 400, 'Не выбраны файлы');
+      return;
+    }
+
+    const allowed = new Set([
+      '.env',
+      'config.json',
+      'points.json',
+      'bets.json',
+      'channel-history.json',
+      'logs.json',
+      'updates.json',
+    ]);
+    const skipped: string[] = [];
+    let written = 0;
+
+    for (const item of incoming) {
+      let name = String(item?.name ?? '').trim();
+      if (['env.txt', 'miner.env', 'twitch-miner.env'].includes(name)) name = '.env';
+      if (!allowed.has(name)) {
+        skipped.push(name || 'unknown');
+        continue;
+      }
+
+      const data = String(item?.data ?? '');
+      if (!data || data.length > 8_000_000) {
+        skipped.push(name);
+        continue;
+      }
+      if (name.endsWith('.json')) {
+        try {
+          JSON.parse(data);
+        } catch {
+          skipped.push(name);
+          continue;
+        }
+      }
+
+      await fs.promises.writeFile(path.join(ROOT, name), data, { encoding: 'utf8', mode: 0o600 });
+      written += 1;
+    }
+
+    res.json({ success: written > 0, written, skipped, restartRequired: true });
+  } catch (err) {
+    fail(res, 500, `Ошибка импорта: ${errorMessage(err)}`);
   }
 });
 

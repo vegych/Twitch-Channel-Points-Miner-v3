@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.TwitchMiner" parent="Theme.AppCompat.DayNight.DarkActionBar">
+    <style name="Theme.TwitchMiner" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="colorPrimary">#7C3AED</item>
         <item name="colorPrimaryDark">#090D16</item>
         <item name="colorAccent">#A78BFA</item>

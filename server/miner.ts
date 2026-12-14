@@ -254,17 +254,19 @@ export class AccountRuntime {
     try {
       for (const target of targets) {
         const result = await this.watchService.watch(target).catch((err: any) => ({
-          ok: false,
+          ok: false as const,
           reason: String(err?.cause?.code ?? err?.code ?? err?.message ?? 'unknown'),
+          warning: undefined,
         }));
 
         if (!result.ok) {
           this.reportWatchError(target.login, result.reason ?? 'неизвестно');
           if (debug) log('info', `[watch] ${target.login}: отказ — ${result.reason ?? '?'}`);
         } else {
-          this.watchErrors.delete(target.login);
+          if (result.warning) this.reportWatchError(target.login, result.warning);
+          else this.watchErrors.delete(target.login);
           this.trackStreakWatch(target.channelId);
-          if (debug) log('info', `[watch] ${target.login}: ok`);
+          if (debug) log('info', `[watch] ${target.login}: ok${result.warning ? ` (${result.warning})` : ''}`);
         }
       }
     } finally {
