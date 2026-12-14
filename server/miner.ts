@@ -550,12 +550,22 @@ export class AccountRuntime {
         .map((stream) => [stream.channelId, stream]),
     );
 
+    // WATCH_STREAK, уже полученный сегодня (по часовому поясу панели):
+    // если он есть — стрик не сбрасываем при окончании/смене стрима.
+    const streakToday = this.deps.points.streaks(this.account.id);
+    const awardedToday = (login: string) => Boolean(streakToday[login.toLowerCase()]?.today);
+
     // Закрываем стримы, которые закончились или сменили streamId.
     for (const [channelId, prev] of previous) {
       if (!prev.streamId) continue;
       const next = nextLive.get(channelId);
       if (!next || next.streamId !== prev.streamId) {
-        const res = this.deps.streaks.onStreamEnd(this.account.id, prev.login, prev.streamId);
+        const res = this.deps.streaks.onStreamEnd(
+          this.account.id,
+          prev.login,
+          prev.streamId,
+          awardedToday(prev.login),
+        );
         if (res.reset) {
           log('warn', `[${this.account.username}] 🔥 стрик ${prev.login} сброшен: WATCH_STREAK не получен`, {
             category: 'SYSTEM',
@@ -566,10 +576,15 @@ export class AccountRuntime {
       }
     }
 
-    // Новые стримы: если предыдущая попытка не получила WATCH_STREAK — счётчик обнуляется.
+    // Новые стримы: если WATCH_STREAK сегодня так и не получили — счётчик обнуляется.
     for (const channel of nextLive.values()) {
       if (!channel.streamId) continue;
-      const res = this.deps.streaks.onStreamStart(this.account.id, channel.login, channel.streamId);
+      const res = this.deps.streaks.onStreamStart(
+        this.account.id,
+        channel.login,
+        channel.streamId,
+        awardedToday(channel.login),
+      );
       if (res.reset) {
         log('warn', `[${this.account.username}] 🔥 стрик ${channel.login} сброшен: пропущен стрим без WATCH_STREAK`, {
           category: 'SYSTEM',
@@ -833,7 +848,12 @@ export class AccountRuntime {
     // Стрик получен — снимаем флаг (как watch_streak_missing=False в TCPM).
     if (earned.reasonCode === 'WATCH_STREAK') {
       const currentStreamId = this.tracked.get(earned.channelId)?.streamId ?? null;
-      const streak = this.deps.streaks.onAward(this.account.id, login, currentStreamId);
+      const streak = this.deps.streaks.onAward(
+        this.account.id,
+        login,
+        currentStreamId,
+        this.streakEarnedToday(login),
+      );
       if (streak.incremented) {
         log('success', `🔥 ${login}: стрик просмотра ${streak.count}`, {
           category: 'SYSTEM',

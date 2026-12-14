@@ -1054,8 +1054,12 @@ app.post('/api/streaks/set', async (req: Request, res: Response) => {
     return;
   }
   await streaks.load();
-  const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0);
-  res.json({ success: true, count: entry.count });
+  await pointsStats.load();
+  const today = Boolean(
+    pointsStats.streaks(String(accountId))[String(login).toLowerCase()]?.today,
+  );
+  const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0, today);
+  res.json({ success: true, count: entry.count, awardedToday: today });
 });
 
 // ---------------------------------------------------------------- SSL
