@@ -2570,7 +2570,7 @@ export const WebPanelSimulator: React.FC = () => {
                     <div className="flex items-center gap-2">
                       {selectedAccount.status === "running" ? (
                         <div className="flex items-center gap-2">
-                          <span className="w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-md shadow-emerald-500/50 animate-pulse inline-block" />
+                          <span className="w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-md shadow-emerald-500/50 inline-block" />
                           <span className="font-mono font-bold text-emerald-400 text-xs">Процесс запущен</span>
                         </div>
                       ) : (
@@ -2802,7 +2802,7 @@ export const WebPanelSimulator: React.FC = () => {
                         <th className="pb-3 font-medium w-[20%] md:w-auto">Статус</th>
                         <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
                         <th className="pb-3 font-medium text-right w-[22%] md:w-auto pr-1">
-                          <span className="md:hidden">Баланс</span>
+                          <span className="md:hidden leading-tight">Баланс<span className="block text-[9px] text-emerald-400/80">+ сегодня</span></span>
                           <span className="hidden md:inline">Текущий баланс</span>
                         </th>
                         <th className="pb-3 font-medium text-right hidden md:table-cell">Нафармлено сегодня</th>
@@ -2895,7 +2895,7 @@ export const WebPanelSimulator: React.FC = () => {
                                       {s.name}
                                     </span>
                                     <span className="block md:hidden text-[10px] font-normal text-slate-400 truncate">
-                                      {s.game}{s.pointsToday ? ` · +${s.pointsToday.toLocaleString()}` : ""}
+                                      {s.game}
                                     </span>
                                   </div>
                                 </div>
@@ -2903,7 +2903,7 @@ export const WebPanelSimulator: React.FC = () => {
                               <td className="py-3">
                                 {s.isOnline ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                                     LIVE<span className="hidden sm:inline"> (Фарм)</span>
                                   </span>
                                 ) : (
@@ -2914,7 +2914,10 @@ export const WebPanelSimulator: React.FC = () => {
                               </td>
                               <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
                               <td className="py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap pr-1">
-                                {s.points.toLocaleString()}<span className="hidden sm:inline"> points</span>
+                                <div>{s.points.toLocaleString()}<span className="hidden sm:inline"> points</span></div>
+                                <div className="md:hidden text-[10px] text-emerald-400 font-bold">
+                                  +{s.pointsToday.toLocaleString()}
+                                </div>
                               </td>
                               <td className="py-3 text-right font-mono text-emerald-400 font-bold hidden md:table-cell">
                                 +{s.pointsToday.toLocaleString()}
