@@ -4,7 +4,7 @@ type GateState = "loading" | "login" | "telegram" | "ok";
 
 /**
  * Экран входа. Панель может быть закрыта паролем (PANEL_PASSWORD)
- * и/или Telegram initData (когда открыта как Mini App).
+ * или авторизацией через Telegram.
  */
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<GateState>("loading");
@@ -12,6 +12,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [telegramPanel, setTelegramPanel] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -22,11 +23,14 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
         if (data.authenticated) {
           setState("ok");
         } else if (!data.passwordRequired) {
+          setTelegramPanel(Boolean(data.miniAppEnabled));
           setHint(
             data.telegramError ||
-              (data.initDataReceived
-                ? ""
-                : "Страница открыта не из Telegram. Нажмите «Панель» в боте — вход произойдёт автоматически."),
+              (data.miniAppEnabled
+                ? "Откройте бота и нажмите «Панель» — вход произойдёт автоматически."
+                : data.local === false
+                  ? "Панель открыта не с этого устройства. Используйте exe/APK или локальный браузер."
+                  : ""),
           );
           setState("telegram");
         } else {
@@ -75,10 +79,13 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen bg-[#090d16] text-slate-100 flex items-center justify-center p-6">
         <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3 text-center">
-          <h1 className="text-lg font-bold text-white">Панель доступна в Telegram</h1>
+          <h1 className="text-lg font-bold text-white">
+            {telegramPanel ? "Панель доступна в Telegram" : "Панель недоступна"}
+          </h1>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Откройте бота и нажмите «Панель». Прямой доступ по адресу закрыт — это защита
-            OAuth-токена.
+            {telegramPanel
+              ? "Откройте бота и нажмите «Панель». Прямой доступ по адресу закрыт — это защита OAuth-токена."
+              : "Откройте exe/APK или локальную панель на этом устройстве."}
           </p>
           {hint && (
             <p className="text-[11px] text-amber-400/90 leading-relaxed border-t border-slate-800 pt-3">

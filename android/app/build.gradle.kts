@@ -50,6 +50,9 @@ val syncNodeAssets = tasks.register("syncNodeAssets") {
             process.env.PANEL_BROWSER_DISABLED = 'false';
             process.env.OPEN_BROWSER = 'false';
             process.env.USE_HTTPS = 'false';
+            process.env.PANEL_LOCAL_ONLY = 'true';
+            process.env.MINIAPP_URL = '';
+            process.env.PANEL_PASSWORD = '';
             require('./server.cjs');
             """.trimIndent(),
         )

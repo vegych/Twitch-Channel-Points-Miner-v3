@@ -29,10 +29,36 @@ const copy = (from, to = from) => {
 };
 
 copy('dist');
-copy('.env.example');
+copy('scripts/env.windows.example', '.env.example');
 copy('package.json');
 copy('README.md');
 copy('README.ru.md');
+
+/** Windows exe не использует Mini App — убираем этот раздел из документации. */
+function stripMiniAppDocs(file, replacements) {
+  if (!fs.existsSync(file)) return;
+  let text = fs.readFileSync(file, 'utf8');
+  text = text.replace(/## Mini App[^\n]*\n[\s\S]*?(?=\n## )/i, '');
+  for (const [from, to] of replacements) text = text.split(from).join(to);
+  text = text
+    .split('\n')
+    .filter((line) => !/MINIAPP_URL|Mini App/.test(line))
+    .join('\n');
+  fs.writeFileSync(file, text);
+}
+
+stripMiniAppDocs(path.join(out, 'README.md'), [
+  [
+    '2FA is gone; the local panel opens without a password, and the Mini App authenticates through Telegram.',
+    'The local panel opens without a password; Telegram only forwards logs.',
+  ],
+]);
+stripMiniAppDocs(path.join(out, 'README.ru.md'), [
+  [
+    '2FA нет; локальная панель открывается без пароля, Mini App авторизуется через Telegram.',
+    'Локальная панель открывается без пароля; Telegram только пересылает логи.',
+  ],
+]);
 
 const zip = path.join(root, 'release', 'twitch-miner-windows-x64.zip');
 fs.rmSync(zip, { force: true });

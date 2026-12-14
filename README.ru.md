@@ -53,10 +53,12 @@ sudo bash ./install.sh \
   --port 3000 \
   --bot-token "..." \
   --chat-id 123456789 \
-  --gemini-key "AIza..."
+  --allowed-ids "123456789" \
+  --gemini-key "AIza..." \
+  --tunnel quick
 ```
 
-По умолчанию панель локальная: пароль не нужен, удалённые запросы блокируются. Telegram-бот присылает логи. Mini App включается отдельно.
+На Linux установщик по умолчанию поднимает quick tunnel и включает Mini App. Локальная панель при этом открывается без пароля; Mini App авторизуется через Telegram.
 
 ### Управление сервисом
 
@@ -104,9 +106,9 @@ systemctl stop twitch-miner
 3. Укажите оба значения в `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) или в настройках панели.
 4. Перезапустите сервис. Бот присылает логи; если задан `MINIAPP_URL`, он также ставит кнопку Mini App. Команд в чате нет.
 
-## Mini App (опционально)
+## Mini App (Linux)
 
-По умолчанию `PANEL_LOCAL_ONLY=true`: панель доступна только локально, Mini App выключен. Чтобы включить Mini App на сервере:
+На Linux `install.sh` по умолчанию делает это сам: поднимает quick tunnel, ставит `PANEL_LOCAL_ONLY=false` и `MINIAPP_URL`, бот добавляет кнопку. Для ручной настройки:
 
 ```ini
 PANEL_LOCAL_ONLY=false
@@ -120,6 +122,8 @@ MINIAPP_URL=https://ваш-туннель
 3. Бот поставит кнопку Mini App.
 
 Пароль для Mini App не нужен: Telegram подписывает `initData`, сервер проверяет подпись и ваш id. Для обычного браузера снаружи дополнительно задайте `PANEL_PASSWORD`.
+
+На Windows exe и Android APK Mini App не используется: там только локальный интерфейс и Telegram-логи.
 
 ## Авторизация Twitch
 

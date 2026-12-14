@@ -14,13 +14,14 @@ DIR="/opt/twitch-miner"
 RUN_USER="${SUDO_USER:-root}"
 PORT="3000"
 HOST="127.0.0.1"
-TUNNEL="none"
+TUNNEL="quick"
 DOMAIN=""
 TUNNEL_TOKEN=""
 CF_API_TOKEN=""
 CF_ACCOUNT_ID=""
 BOT_TOKEN=""
 CHAT_ID=""
+ALLOWED_IDS=""
 GEMINI_KEY=""
 MINIAPP_URL=""
 
@@ -42,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --cf-account-id) CF_ACCOUNT_ID="$2"; shift 2 ;;
     --bot-token) BOT_TOKEN="$2"; shift 2 ;;
     --chat-id) CHAT_ID="$2"; shift 2 ;;
+    --allowed-ids) ALLOWED_IDS="$2"; shift 2 ;;
     --gemini-key) GEMINI_KEY="$2"; shift 2 ;;
     --miniapp-url) MINIAPP_URL="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -93,8 +95,16 @@ update_env HOST "$HOST" "$DIR/.env"
 update_env PORT "$PORT" "$DIR/.env"
 [[ -n "$BOT_TOKEN" ]] && update_env TELEGRAM_BOT_TOKEN "$BOT_TOKEN" "$DIR/.env"
 [[ -n "$CHAT_ID" ]] && update_env TELEGRAM_CHAT_ID "$CHAT_ID" "$DIR/.env"
+[[ -n "$ALLOWED_IDS" ]] && update_env TELEGRAM_ALLOWED_IDS "$ALLOWED_IDS" "$DIR/.env"
 [[ -n "$GEMINI_KEY" ]] && update_env GEMINI_API_KEY "$GEMINI_KEY" "$DIR/.env"
 [[ -n "$MINIAPP_URL" ]] && update_env MINIAPP_URL "$MINIAPP_URL" "$DIR/.env"
+
+# Linux-сервер: Mini App включён, если есть туннель или явный MINIAPP_URL.
+if [[ "$TUNNEL" != "none" || -n "$MINIAPP_URL" ]]; then
+  update_env PANEL_LOCAL_ONLY false "$DIR/.env"
+else
+  update_env PANEL_LOCAL_ONLY true "$DIR/.env"
+fi
 
 # ---------------------------------------------------------------- cloudflared
 install_cloudflared() {

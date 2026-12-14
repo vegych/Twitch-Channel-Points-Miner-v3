@@ -7,6 +7,22 @@
 - **MINOR** — новые функции.
 - **PATCH** — исправления и мелкие правки.
 
+## 1.5.0 — 2026-12-14
+
+### Добавлено
+
+- Linux `install.sh` снова по умолчанию поднимает quick tunnel и включает Mini App:
+  - ставит `PANEL_LOCAL_ONLY=false`;
+  - обновляет `MINIAPP_URL`;
+  - принимает `--allowed-ids` для `TELEGRAM_ALLOWED_IDS`.
+- Mini App на Linux авторизуется через Telegram `initData`, без ручного пароля.
+
+### Изменено
+
+- Windows exe и Android APK принудительно локальные: Mini App, туннель и кнопка в боте не используются.
+- Windows-сборка получает отдельный `.env.example` без Mini App/пароля и README без раздела Mini App.
+- Android bootstrap явно ставит `PANEL_LOCAL_ONLY=true`.
+
 ## 1.4.0 — 2026-12-14
 
 ### Добавлено

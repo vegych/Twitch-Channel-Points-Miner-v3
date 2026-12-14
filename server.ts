@@ -133,7 +133,10 @@ bus.on('event', (event: any) => {
 // Команд в чате нет: управление только через панель.
 
 // true — панель только локально (exe/apk). Mini App требует false.
-const localOnly = process.env.PANEL_LOCAL_ONLY !== 'false';
+// Windows exe и Android всегда локальные, даже если в .env остались старые значения.
+const windowsExe = PACKAGED && process.platform === 'win32';
+const android = process.platform === 'android';
+const localOnly = windowsExe || android || process.env.PANEL_LOCAL_ONLY !== 'false';
 
 const startupTelegram = startupConfig.telegram ?? {};
 const telegramToken =
@@ -235,6 +238,7 @@ app.get('/api/auth/status', (req: Request, res: Response) => {
     authenticated: local || Boolean(telegramUser) || Boolean(session),
     passwordRequired: !local && isPasswordEnabled(),
     telegramEnabled: Boolean(telegramToken),
+    miniAppEnabled: !localOnly && Boolean(process.env.MINIAPP_URL),
     initDataReceived: Boolean(initData),
     telegramError: diagnosis?.ok ? null : diagnosis?.reason ?? null,
     remoteAuthAvailable,

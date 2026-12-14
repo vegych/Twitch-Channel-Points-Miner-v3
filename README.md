@@ -53,10 +53,12 @@ sudo bash ./install.sh \
   --port 3000 \
   --bot-token "..." \
   --chat-id 123456789 \
-  --gemini-key "AIza..."
+  --allowed-ids "123456789" \
+  --gemini-key "AIza..." \
+  --tunnel quick
 ```
 
-The panel is local by default: no password, remote requests are blocked. The Telegram bot forwards logs. The Mini App is enabled separately.
+On Linux the installer enables the quick tunnel and the Mini App by default. The local panel still opens without a password; the Mini App authenticates through Telegram.
 
 ### Service management
 
@@ -104,9 +106,9 @@ A standalone APK: the same Node server runs inside the app and the UI opens in a
 3. Put both into `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) or into the panel settings.
 4. Restart the service. The bot forwards logs; if `MINIAPP_URL` is set it also installs the Mini App menu button. There are no chat commands.
 
-## Mini App (optional)
+## Mini App (Linux)
 
-`PANEL_LOCAL_ONLY=true` by default: the panel is local-only and the Mini App is disabled. To enable the Mini App on a server:
+On Linux `install.sh` does this by default: starts a quick tunnel, sets `PANEL_LOCAL_ONLY=false` and `MINIAPP_URL`, and the bot adds the menu button. Manual setup:
 
 ```ini
 PANEL_LOCAL_ONLY=false
@@ -120,6 +122,8 @@ MINIAPP_URL=https://your-tunnel
 3. The bot installs the Mini App menu button.
 
 No manual password is needed for the Mini App: Telegram signs `initData`, and the server verifies the signature and your id. For a regular remote browser, set `PANEL_PASSWORD` as well.
+
+The Windows exe and Android APK do not use the Mini App: they have a local UI and Telegram logs only.
 
 ## Twitch authorization
 
