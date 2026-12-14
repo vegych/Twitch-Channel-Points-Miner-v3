@@ -1,7 +1,7 @@
 {
   "name": "twitch-miner-panel",
   "private": true,
-  "version": "1.5.1",
+  "version": "1.5.2",
   "type": "module",
   "description": "Twitch Channel Points Miner with AI betting, drops and a Telegram Mini App",
   "engines": {
@@ -27,6 +27,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "https-proxy-agent": "^7.0.6",
+    "moment-timezone": "^0.6.6",
     "selfsigned": "^5.5.0",
     "undici": "^6.21.0",
     "ws": "^8.18.0"

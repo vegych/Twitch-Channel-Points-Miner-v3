@@ -8,6 +8,7 @@
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import moment from 'moment-timezone';
 import { emitEvent, log } from './bus';
 
 export interface PointsEvent {
@@ -46,59 +47,26 @@ export class PointsStats {
   private dirty = false;
   /** Часовой пояс для границ дня. По умолчанию Москва. */
   private timezone = 'Europe/Moscow';
-  private dayFormatter: Intl.DateTimeFormat;
-  private timeFormatter: Intl.DateTimeFormat;
   /** Дневная история из старого TCPM: accountId → login → дни. */
   private historicalDaily: Record<string, Record<string, DailyEarned[]>> = {};
 
   constructor(
     private readonly file: string,
     private readonly channelHistoryFile?: string,
-  ) {
-    this.dayFormatter = this.makeDayFormatter(this.timezone);
-    this.timeFormatter = this.makeTimeFormatter(this.timezone);
-  }
+  ) {}
 
   /** Сменить часовой пояс подсчёта «сегодня» (IANA, например Europe/Moscow). */
   setTimezone(timezone: unknown): void {
     const value = String(timezone ?? '').trim() || 'Europe/Moscow';
-    try {
-      this.dayFormatter = this.makeDayFormatter(value);
-      this.timeFormatter = this.makeTimeFormatter(value);
-      this.timezone = value;
-    } catch {
-      // Невалидный пояс — оставляем прежний.
-    }
-  }
-
-  private makeDayFormatter(timezone: string): Intl.DateTimeFormat {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  }
-
-  private makeTimeFormatter(timezone: string): Intl.DateTimeFormat {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: timezone,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      day: '2-digit',
-      month: 'short',
-    });
+    if (!moment.tz.zone(value)) return;
+    this.timezone = value;
   }
 
   /** YYYY-MM-DD в выбранном часовом поясе. */
   private dayKey(value: string | Date): string {
-    const date = value instanceof Date ? value : new Date(value);
-    if (!Number.isFinite(date.getTime())) return String(value).slice(0, 10);
-
-    const parts = this.dayFormatter.formatToParts(date);
-    const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-    return `${get('year')}-${get('month')}-${get('day')}`;
+    const date = moment(value);
+    if (!date.isValid()) return String(value).slice(0, 10);
+    return date.tz(this.timezone).format('YYYY-MM-DD');
   }
 
   async load(): Promise<void> {
@@ -186,15 +154,11 @@ export class PointsStats {
       .filter((event) => event.accountId === accountId)
       .slice(-limit)
       .map((event) => {
-        const at = new Date(event.at);
-        const date = new Intl.DateTimeFormat('en-GB', {
-          timeZone: this.timezone,
-          day: '2-digit',
-          month: 'short',
-        }).format(at);
+        const at = moment(event.at);
+        const date = at.tz(this.timezone).format('DD MMM');
         return {
           date,
-          fullTime: `${this.timeFormatter.format(at)} ${date}`,
+          fullTime: `${at.tz(this.timezone).format('HH:mm:ss DD MMM')} ${date}`,
           points: event.balance,
           event: `${event.delta > 0 ? '+' : ''}${event.delta} - ${event.reason}`,
           reason: event.reason,
