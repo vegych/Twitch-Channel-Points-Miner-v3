@@ -2799,7 +2799,7 @@ export const WebPanelSimulator: React.FC = () => {
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 font-mono">
                         <th className="pb-3 font-medium w-[36%] md:w-auto">Стример</th>
-                        <th className="pb-3 font-medium w-[20%] md:w-auto">Статус</th>
+                        <th className="pb-3 font-medium w-[20%] md:w-auto text-center">Статус</th>
                         <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
                         <th className="pb-3 font-medium text-right w-[22%] md:w-auto pr-1">
                           <span className="md:hidden leading-tight">Баланс<span className="block text-[9px] text-emerald-400/80">+ сегодня</span></span>
@@ -2900,17 +2900,15 @@ export const WebPanelSimulator: React.FC = () => {
                                   </div>
                                 </div>
                               </td>
-                              <td className="py-3">
-                                {s.isOnline ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                    LIVE<span className="hidden sm:inline"> (Фарм)</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400 whitespace-nowrap">
-                                    Оффлайн
-                                  </span>
-                                )}
+                              <td className="py-3 text-center">
+                                <span
+                                  role="img"
+                                  aria-label={s.isOnline ? "LIVE" : "Оффлайн"}
+                                  title={s.isOnline ? "LIVE (Фарм)" : "Оффлайн"}
+                                  className={`inline-block w-2.5 h-2.5 rounded-full ${
+                                    s.isOnline ? "bg-emerald-400" : "bg-rose-500"
+                                  }`}
+                                />
                               </td>
                               <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
                               <td className="py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap pr-1">
