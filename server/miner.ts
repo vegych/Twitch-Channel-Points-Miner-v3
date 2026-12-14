@@ -23,6 +23,7 @@ import { resolveStreamerSettings, orderByPriority } from './streamer-settings';
 import type { Priority, StreamerSettings } from './streamer-settings';
 import { BetStore } from './bets';
 import type { BetRecord } from './bets';
+import { buildProxyChain, type ProxyPurpose } from './proxy';
 import { PointsStats } from './points-stats';
 import { DropsTracker } from './drops';
 import { WatchService } from './watch';
@@ -95,17 +96,27 @@ export class AccountRuntime {
   /** Держим выбранные каналы дольше одного тика — иначе просмотр не накапливается. */
   private currentTargets: WatchTarget[] = [];
   private targetsUntil = 0;
+  /** Отпечаток Twitch-маршрута: меняется — переподключаем WebSocket. */
+  private proxyBindingKey = '';
 
   constructor(
     private account: AccountRecord,
     private config: PanelConfig,
     private readonly deps: MinerDeps,
   ) {
-    this.gql = new TwitchGql(deviceIdFor(account), accountToken(account));
+    this.proxyBindingKey = JSON.stringify({
+      profileId: account.proxyBinding?.profileId,
+      fallbackIds: account.proxyBinding?.fallbackIds ?? [],
+      twitch: account.proxyBinding?.scopes?.twitch !== false,
+    });
+    this.gql = new TwitchGql(deviceIdFor(account), accountToken(account), {
+      proxyChain: () => this.proxyChain('twitch'),
+    });
     this.chat = new TwitchChat({
       selfLogin: account.username,
       mentionWithoutAt: Boolean((config.minerSettings as Record<string, any> | undefined)?.disableAtInNickname),
       onMention: ({ channel, user, text }) => this.handleMention(channel, user, text),
+      getProxyChain: () => this.proxyChain('twitch'),
     });
     this.pubsub = new TwitchPubSub({
       authToken: async () => {
@@ -114,6 +125,7 @@ export class AccountRuntime {
       },
       onLog: (level, message) => log(level, `[${this.account.username}] ${message}`, { accountId: this.account.id }),
       debugUnknown: process.env.PUBSUB_DEBUG === 'true',
+      getProxyChain: () => this.proxyChain('twitch'),
     });
     this.drops = new DropsTracker({
       accountId: account.id,
@@ -126,6 +138,11 @@ export class AccountRuntime {
 
   get accountId(): string {
     return this.account.id;
+  }
+
+  /** Цепочка прокси для аккаунта и назначения. */
+  private proxyChain(purpose: ProxyPurpose): Array<string | null> {
+    return buildProxyChain(this.config.proxies, this.account.proxyBinding, purpose);
   }
 
   /** Текущий язык уведомлений (меняется на лету из config.json). */
@@ -179,7 +196,7 @@ export class AccountRuntime {
     await this.pubsub.setTopics([pointsTopic(me.id)]);
     this.chat.connect();
 
-    this.watchService = new WatchService(this.gql, me.id);
+    this.watchService = new WatchService(this.gql, me.id, () => this.proxyChain('twitch'));
     this.startWatchLoop();
 
     log('success', `${this.account.username} (user_id ${me.id}) запущен`, {
@@ -479,8 +496,27 @@ export class AccountRuntime {
   update(account: AccountRecord, config: PanelConfig): void {
     this.account = account;
     this.config = config;
+
+    const bindingKey = JSON.stringify({
+      profileId: account.proxyBinding?.profileId,
+      fallbackIds: account.proxyBinding?.fallbackIds ?? [],
+      twitch: account.proxyBinding?.scopes?.twitch !== false,
+    });
+    const bindingChanged = bindingKey !== this.proxyBindingKey;
+    this.proxyBindingKey = bindingKey;
+
     this.gql.setToken(accountToken(account));
     this.drops.setAutoClaim(this.claimDropsEnabled());
+
+    // HTTP-запросы уже используют новый маршрут через замыкание, но PubSub
+    // и IRC держат старый сокет. Переподключаем, чтобы IP не расходился.
+    if (bindingChanged && !this.stopped) {
+      log('info', `[${account.username}] маршрут прокси изменён — WebSocket переподключается`, {
+        accountId: account.id,
+      });
+      this.pubsub.reconnect();
+      this.chat.reconnect();
+    }
   }
 
   /** Полное обновление трекинга: статусы из GQL (включая оффлайн-каналы). */
@@ -1364,7 +1400,7 @@ export class AccountRuntime {
           : null,
       },
       cacheKey,
-      { timeoutMs },
+      { timeoutMs, proxyChain: this.proxyChain('ai') },
     );
   }
 }

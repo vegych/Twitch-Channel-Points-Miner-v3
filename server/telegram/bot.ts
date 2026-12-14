@@ -24,9 +24,12 @@ export interface TelegramBotOptions {
   isEventEnabled?: (event: any) => Promise<boolean>;
   /** Текущий язык (config.json → minerSettings.language). */
   getLanguage?: () => Language;
+  /** Прокси-цепочка для Bot API (по привязке аккаунтов). */
+  getProxyChain?: () => Array<string | null>;
 }
 
 import { t, normalizeLanguage, type Language } from '../i18n';
+import { fetchWithProxy } from '../proxy';
 
 interface TelegramUpdate {
   update_id: number;
@@ -239,12 +242,12 @@ export class TelegramBot {
   }
 
   private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
-    const res = await fetch(`${API}/bot${this.options.token}/${method}`, {
+    const res = await fetchWithProxy(`${API}/bot${this.options.token}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(35_000),
-    });
+    }, this.options.getProxyChain?.() ?? []);
 
     const data = (await res.json()) as { ok: boolean; result?: T; description?: string };
     if (!data.ok) throw new Error(data.description ?? `Telegram ${res.status}`);

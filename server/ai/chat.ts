@@ -5,7 +5,7 @@
 
 import WebSocket from 'ws';
 import { sleep } from '../twitch/http';
-import { wsProxyAgent } from '../proxy';
+import { pickWsAgent } from '../proxy';
 
 const IRC_URL = 'wss://irc-ws.chat.twitch.tv:443';
 const MAX_MESSAGES = 600;
@@ -26,6 +26,8 @@ export interface ChatOptions {
   /** true — считать упоминанием и ник без @. */
   mentionWithoutAt?: boolean;
   onMention?: (mention: { channel: string; user: string; text: string }) => void;
+  /** Прокси-цепочка аккаунта для WebSocket. */
+  getProxyChain?: () => Array<string | null>;
 }
 
 export class TwitchChat {
@@ -41,8 +43,14 @@ export class TwitchChat {
 
   connect(): void {
     if (this.socket || this.closed) return;
+    void this.openSocket();
+  }
 
-    const socket = new WebSocket(IRC_URL, wsProxyAgent() ? { agent: wsProxyAgent()! } : undefined);
+  private async openSocket(): Promise<void> {
+    const agent = await pickWsAgent(this.options.getProxyChain?.() ?? []);
+    if (this.socket || this.closed) return;
+
+    const socket = new WebSocket(IRC_URL, agent ? { agent } : undefined);
     this.socket = socket;
 
     socket.on('open', () => {
@@ -134,6 +142,26 @@ export class TwitchChat {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.socket?.close();
     this.socket = null;
+  }
+
+  /** Переподключение с новым прокси (настройки аккаунта изменились). */
+  reconnect(): void {
+    if (this.closed) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      socket.removeAllListeners();
+      try {
+        socket.terminate();
+      } catch {
+        // сокет уже закрыт
+      }
+    }
+    void this.openSocket();
   }
 
   private handleRaw(raw: string): void {

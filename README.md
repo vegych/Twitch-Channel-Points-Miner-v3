@@ -233,19 +233,25 @@ The panel will show daily earnings per channel (last 90 days) and merge new even
 
 ## Proxy
 
-A global outbound **HTTP/HTTPS proxy** is supported for Twitch, AI and Telegram:
+Two layers are supported: a **global default proxy** and **per-account proxy profiles**.
 
-**Settings → Priority & IRC → 🌐 Proxy for Twitch / AI / Telegram**
+**Settings → Accounts → 🌐 Proxy profiles** — add any number of HTTP/HTTPS proxies:
 
 ```
 http://user:pass@host:8080
 https://host:443
 ```
 
-Empty value means a direct connection. `PROXY_URL` in `.env` has priority over the panel setting. The proxy is applied at startup; restart the service after changing it.
+**Settings → Accounts → Proxy of this account** — choose a primary profile and optional fallbacks. Each account can send only the parts it needs through the proxy:
 
-- All Twitch HTTP requests, HLS segments, PubSub WebSocket and IRC WebSocket use it.
-- AI and Telegram Bot API requests use the same proxy.
+- **Twitch** — GQL, Helix, HLS segments, PubSub WebSocket, IRC;
+- **AI** — Gemini / OpenAI-compatible requests;
+- **Telegram** — Bot API.
+
+Selected proxies are tried in order. If a proxy is unreachable or rejects authorization, the next one is used; if all fail, that request goes directly so farming does not stop. A failed proxy is retried after one minute. Changing a binding reconnects PubSub/IRC so the whole account keeps one egress route.
+
+The global proxy in **Settings → Priority & IRC** is used by accounts without a personal binding. `PROXY_URL` in `.env` overrides the global setting. The global proxy is applied at startup; restart the service after changing it, while per-account profiles apply immediately.
+
 - Cloudflare Tunnel is a separate process and is not affected.
 - SOCKS5/VLESS are not accepted directly: run sing-box/Xray and point the field to its local HTTP inbound, e.g. `http://127.0.0.1:1081`.
 

@@ -54,6 +54,7 @@ export class WatchService {
   constructor(
     private readonly gql: TwitchGql,
     private readonly userId: string,
+    private readonly proxyChain?: () => Array<string | null>,
   ) {}
 
   async watch(target: WatchTarget): Promise<WatchResult> {
@@ -73,7 +74,7 @@ export class WatchService {
       const variant = await request(
         session.variantUrl,
         { headers: { 'User-Agent': USER_AGENT } },
-        { timeoutMs: 20_000, retries: 0 },
+        { timeoutMs: 20_000, retries: 0, proxyChain: this.proxyChain?.() },
       );
       if (variant.status === 200) {
         variantText = variant.text;
@@ -99,7 +100,7 @@ export class WatchService {
         const segment = await request(
           segmentUrl,
           { method: 'HEAD', headers: { 'User-Agent': USER_AGENT } },
-          { timeoutMs: 15_000, retries: 0 },
+          { timeoutMs: 15_000, retries: 0, proxyChain: this.proxyChain?.() },
         );
         if (segment.status === 200 || segment.status === 206) {
           okSegments += 1;
@@ -155,7 +156,7 @@ export class WatchService {
         },
         body,
       },
-      { timeoutMs: 15_000, retries: 0 },
+      { timeoutMs: 15_000, retries: 0, proxyChain: this.proxyChain?.() },
     ).catch((err: any) => {
       // Здесь чаще всего не баг, а сеть: DPI/провайдер рвёт TLS до spade.
       const code = err?.cause?.code ?? err?.code ?? err?.message ?? 'unknown';
@@ -183,7 +184,7 @@ export class WatchService {
       `?sig=${encodeURIComponent(token.signature)}&token=${encodeURIComponent(token.value)}` +
       `&allow_source=true&allow_audio_only=true&fast_bread=true`;
 
-    const qualities = await request(usherUrl, { headers: { 'User-Agent': USER_AGENT } }, { timeoutMs: 20_000 });
+    const qualities = await request(usherUrl, { headers: { 'User-Agent': USER_AGENT } }, { timeoutMs: 20_000, proxyChain: this.proxyChain?.() });
     if (qualities.status !== 200) return null;
 
     // Последний URL в master-плейлисте — самое низкое качество (так делает и TCPM).

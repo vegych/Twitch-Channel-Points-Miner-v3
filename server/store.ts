@@ -8,6 +8,7 @@
 
 import { promises as fs, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import type { ProxyBinding, ProxyProfile } from './proxy';
 
 export interface AccountRecord {
   id: string;
@@ -18,6 +19,8 @@ export interface AccountRecord {
   tokenExpiresAt?: number;
   userId?: string;
   proxy?: string;
+  /** Прокси-профили и scope для этого аккаунта. */
+  proxyBinding?: ProxyBinding;
   betSettings?: Record<string, any>;
   streamers?: Array<Record<string, any>>;
   [key: string]: unknown;
@@ -34,6 +37,8 @@ export interface PanelConfig {
   antiDetect?: Record<string, any>;
   /** Глобальный HTTP/HTTPS-прокси для Twitch, ИИ и Telegram. */
   proxy?: { url?: string; enabled?: boolean; [key: string]: unknown };
+  /** Профили прокси, из которых аккаунты выбирают привязку. */
+  proxies?: ProxyProfile[];
   telegram?: { token?: string; chatId?: string; enableInlineButtons?: boolean; [key: string]: unknown };
   ssl?: Record<string, any>;
   blacklist?: string[];
@@ -54,6 +59,7 @@ export function defaultConfig(): PanelConfig {
     security: { masterPassword: '', require2FA: false, totpSecret: '' },
     accounts: [],
     proxy: { url: '' },
+    proxies: [],
     antiDetect: {
       humanizerEnabled: false,
       minClaimDelaySec: 0,

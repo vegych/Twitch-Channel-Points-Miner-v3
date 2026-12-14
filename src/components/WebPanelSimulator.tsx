@@ -138,11 +138,25 @@ interface BetSettingsConfig {
   aiSettings: AiBettingConfig;
 }
 
+interface AccountProxyBinding {
+  profileId?: string;
+  fallbackIds?: string[];
+  scopes?: { twitch?: boolean; ai?: boolean; telegram?: boolean };
+}
+
+interface ProxyProfileEntry {
+  id: string;
+  name?: string;
+  url: string;
+  enabled?: boolean;
+}
+
 interface TwitchAccount {
   id: string;
   username: string;
   status: "running" | "paused" | "stopped";
   proxy: string;
+  proxyBinding?: AccountProxyBinding;
   oauthToken: string; // e.g. "oauth:a1b2c3d4e5f6g7h8i9j0"
   authMethod: "oauth" | "cookie" | "credentials" | "device";
   totalPoints: number;
@@ -1169,12 +1183,76 @@ export const WebPanelSimulator: React.FC = () => {
 
   const [proxyUrl, setProxyUrl] = useState<string>("");
   const [proxyStatus, setProxyStatus] = useState<string | null>(null);
+  const [proxyProfiles, setProxyProfiles] = useState<ProxyProfileEntry[]>([]);
+  const [proxyProfilesStatus, setProxyProfilesStatus] = useState<string | null>(null);
+  const [newProxyName, setNewProxyName] = useState<string>("");
+  const [newProxyUrl, setNewProxyUrl] = useState<string>("");
 
   const handleSaveProxy = () => {
     void saveConfigToServer({ proxy: { url: proxyUrl.trim() } }).then(() => {
       setProxyStatus("Сохранено. Перезапустите панель, чтобы применить прокси.");
       setTimeout(() => setProxyStatus(null), 6000);
     });
+  };
+
+  const persistProxyProfiles = (next: ProxyProfileEntry[]) => {
+    setProxyProfiles(next);
+    void saveConfigToServer({ proxies: next }).then(() => {
+      setProxyProfilesStatus("Список прокси сохранён");
+      setTimeout(() => setProxyProfilesStatus(null), 4000);
+    });
+  };
+
+  const handleAddProxyProfile = () => {
+    const url = newProxyUrl.trim();
+    if (!url) return;
+    const next = [
+      ...proxyProfiles,
+      {
+        id: `proxy-${Date.now().toString(36)}`,
+        name: newProxyName.trim() || url.replace(/\/\/.*@/, "//"),
+        url,
+        enabled: true,
+      },
+    ];
+    setNewProxyName("");
+    setNewProxyUrl("");
+    persistProxyProfiles(next);
+  };
+
+  const handleUpdateProxyProfile = (id: string, patch: Partial<ProxyProfileEntry>) => {
+    setProxyProfiles((prev) => prev.map((profile) => (profile.id === id ? { ...profile, ...patch } : profile)));
+  };
+
+  const handleDeleteProxyProfile = (id: string) => {
+    const next = proxyProfiles.filter((profile) => profile.id !== id);
+    const updatedAccounts = accounts.map((acc) => {
+      const binding = acc.proxyBinding;
+      if (!binding) return acc;
+      return {
+        ...acc,
+        proxyBinding: {
+          ...binding,
+          profileId: binding.profileId === id ? undefined : binding.profileId,
+          fallbackIds: (binding.fallbackIds ?? []).filter((fallback) => fallback !== id),
+        },
+      };
+    });
+    setAccounts(updatedAccounts);
+    void saveConfigToServer({ proxies: next, accounts: updatedAccounts });
+    setProxyProfiles(next);
+    setProxyProfilesStatus("Прокси удалён");
+    setTimeout(() => setProxyProfilesStatus(null), 4000);
+  };
+
+  const handleAccountProxyBinding = (accountId: string, patch: Partial<AccountProxyBinding>) => {
+    const updated = accounts.map((acc) =>
+      acc.id === accountId
+        ? { ...acc, proxyBinding: { ...(acc.proxyBinding ?? {}), ...patch } }
+        : acc,
+    );
+    setAccounts(updated);
+    void saveConfigToServer({ accounts: updated });
   };
 
   const handleUpdateStreamerDefault = <K extends keyof MinerSettings["streamerDefaults"]>(
@@ -1274,6 +1352,9 @@ export const WebPanelSimulator: React.FC = () => {
   }
   if (cfg.proxy) {
     setProxyUrl(String(cfg.proxy.url ?? ""));
+  }
+  if (Array.isArray(cfg.proxies)) {
+    setProxyProfiles(cfg.proxies);
   }
           if (cfg.telegram) {
             setTgToken(cfg.telegram.token || "123456789:ABCdefGHI...");
@@ -3942,6 +4023,103 @@ export const WebPanelSimulator: React.FC = () => {
                     </button>
                   </div>
 
+                  {/* PROXY PROFILES */}
+                  <div className="p-4 rounded-xl bg-slate-950 border border-emerald-900/50 space-y-3">
+                    <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+                      <Globe className="w-4 h-4 text-emerald-400" />
+                      <h5 className="font-bold text-white text-sm">🌐 Прокси-профили</h5>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        {proxyProfiles.length} шт.
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      HTTP/HTTPS-прокси. Привязка выбирается отдельно у каждого аккаунта.
+                      Если прокси не отвечает, панель пробует следующие из списка аккаунта,
+                      а затем работает напрямую.
+                    </p>
+
+                    {proxyProfiles.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 font-mono">
+                        Пока пусто — аккаунты используют глобальный прокси ниже.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {proxyProfiles.map((profile) => (
+                          <div
+                            key={profile.id}
+                            className="grid grid-cols-1 md:grid-cols-[160px_1fr_auto_auto] gap-2 items-center"
+                          >
+                            <input
+                              type="text"
+                              value={profile.name ?? ""}
+                              onChange={(e) => handleUpdateProxyProfile(profile.id, { name: e.target.value })}
+                              placeholder="Имя"
+                              className="bg-slate-900 border border-slate-700 rounded-lg p-2 text-white text-xs focus:border-emerald-500 focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={profile.url}
+                              onChange={(e) => handleUpdateProxyProfile(profile.id, { url: e.target.value })}
+                              placeholder="http://user:pass@host:8080"
+                              className="bg-slate-900 border border-slate-700 rounded-lg p-2 text-emerald-300 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                            />
+                            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={profile.enabled !== false}
+                                onChange={(e) => handleUpdateProxyProfile(profile.id, { enabled: e.target.checked })}
+                              />
+                              вкл
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProxyProfile(profile.id)}
+                              className="px-2.5 py-2 rounded-lg bg-rose-950/50 hover:bg-rose-900/80 text-rose-300 border border-rose-800/60 text-xs font-bold cursor-pointer"
+                              title="Удалить прокси"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => persistProxyProfiles(proxyProfiles)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer"
+                        >
+                          💾 Сохранить список прокси
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-[160px_1fr_auto] gap-2 items-center pt-2 border-t border-slate-800">
+                      <input
+                        type="text"
+                        value={newProxyName}
+                        onChange={(e) => setNewProxyName(e.target.value)}
+                        placeholder="Имя (необязательно)"
+                        className="bg-slate-900 border border-slate-700 rounded-lg p-2 text-white text-xs focus:border-emerald-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={newProxyUrl}
+                        onChange={(e) => setNewProxyUrl(e.target.value)}
+                        placeholder="http://user:pass@host:8080"
+                        className="bg-slate-900 border border-slate-700 rounded-lg p-2 text-emerald-300 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddProxyProfile}
+                        className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Добавить
+                      </button>
+                    </div>
+                    {proxyProfilesStatus && (
+                      <p className="text-[11px] text-emerald-300 font-mono">{proxyProfilesStatus}</p>
+                    )}
+                  </div>
+
                   <div className="space-y-4">
                     {accounts.length === 0 ? (
                       <div className="p-8 rounded-xl bg-slate-950 border border-slate-800 text-center space-y-3">
@@ -3958,6 +4136,7 @@ export const WebPanelSimulator: React.FC = () => {
                     ) : (
                       accounts.map((acc) => {
                       const isTokenVisible = !!showTokenInCard[acc.id];
+                      const boundProxy = proxyProfiles.find((p) => p.id === acc.proxyBinding?.profileId);
                       return (
                         <div
                           key={acc.id}
@@ -3981,7 +4160,14 @@ export const WebPanelSimulator: React.FC = () => {
                                 </span>
                               </div>
                               <p className="text-xs text-slate-400 font-mono">
-                                Прокси: <span className="text-purple-300">{acc.proxy}</span>
+                                Прокси:{" "}
+                                <span className="text-purple-300">
+                                  {boundProxy
+                                    ? boundProxy.name || boundProxy.url
+                                    : acc.proxyBinding?.profileId
+                                      ? "профиль не найден"
+                                      : "глобальный / напрямую"}
+                                </span>
                               </p>
                             </div>
 
@@ -4095,6 +4281,95 @@ export const WebPanelSimulator: React.FC = () => {
                                 <Key className="w-3 h-3 text-purple-400" />
                                 <span>🔑 Вставить реальный auth-token cookie</span>
                               </button>
+                            )}
+                          </div>
+
+                          {/* Per-account proxy binding */}
+                          <div className="p-3 rounded-lg bg-slate-900 border border-emerald-900/40 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                              <span className="text-xs font-bold text-white">Прокси этого аккаунта</span>
+                            </div>
+                            <select
+                              value={acc.proxyBinding?.profileId ?? ""}
+                              onChange={(e) =>
+                                handleAccountProxyBinding(acc.id, {
+                                  profileId: e.target.value || undefined,
+                                  fallbackIds: e.target.value ? acc.proxyBinding?.fallbackIds ?? [] : [],
+                                })
+                              }
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-emerald-300 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                            >
+                              <option value="">Без привязки — глобальный прокси</option>
+                              {proxyProfiles.map((profile) => (
+                                <option key={profile.id} value={profile.id}>
+                                  {profile.name || profile.url}
+                                  {profile.enabled === false ? " (выключен)" : ""}
+                                </option>
+                              ))}
+                            </select>
+
+                            {acc.proxyBinding?.profileId && (
+                              <>
+                                <div className="flex flex-wrap gap-3 pt-1">
+                                  {(["twitch", "ai", "telegram"] as const).map((scopeKey) => (
+                                    <label
+                                      key={scopeKey}
+                                      className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={acc.proxyBinding?.scopes?.[scopeKey] !== false}
+                                        onChange={(e) =>
+                                          handleAccountProxyBinding(acc.id, {
+                                            scopes: {
+                                              ...(acc.proxyBinding?.scopes ?? {}),
+                                              [scopeKey]: e.target.checked,
+                                            },
+                                          })
+                                        }
+                                      />
+                                      {scopeKey === "twitch"
+                                        ? "Twitch"
+                                        : scopeKey === "ai"
+                                          ? "ИИ"
+                                          : "Telegram"}
+                                    </label>
+                                  ))}
+                                </div>
+
+                                {proxyProfiles.filter((p) => p.id !== acc.proxyBinding?.profileId).length > 0 && (
+                                  <div className="space-y-1 pt-1 border-t border-slate-800">
+                                    <span className="text-[10px] text-slate-500">
+                                      Резервные при отказе (проверяются по порядку, затем прямое подключение):
+                                    </span>
+                                    <div className="flex flex-wrap gap-3">
+                                      {proxyProfiles
+                                        .filter((p) => p.id !== acc.proxyBinding?.profileId)
+                                        .map((profile) => (
+                                          <label
+                                            key={profile.id}
+                                            className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none"
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={(acc.proxyBinding?.fallbackIds ?? []).includes(profile.id)}
+                                              onChange={(e) => {
+                                                const fallbacks = acc.proxyBinding?.fallbackIds ?? [];
+                                                handleAccountProxyBinding(acc.id, {
+                                                  fallbackIds: e.target.checked
+                                                    ? [...fallbacks.filter((id) => id !== profile.id), profile.id]
+                                                    : fallbacks.filter((id) => id !== profile.id),
+                                                });
+                                              }}
+                                            />
+                                            {profile.name || profile.url}
+                                          </label>
+                                        ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
@@ -4329,10 +4604,11 @@ export const WebPanelSimulator: React.FC = () => {
                   <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
                     <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
                       <Globe className="w-4 h-4 text-emerald-400" />
-                      <h5 className="font-bold text-white text-sm">🌐 Прокси для Twitch / ИИ / Telegram</h5>
+                      <h5 className="font-bold text-white text-sm">🌐 Глобальный прокси (по умолчанию)</h5>
                     </div>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      HTTP/HTTPS-прокси, в том числе с логином и паролем. Пример:
+                      Используется аккаунтами без персональной привязки. HTTP/HTTPS, в том числе
+                      с логином и паролем. Пример:
                       <code className="text-slate-300"> http://user:pass@1.2.3.4:8080</code>.
                       Пусто — прямое подключение.
                     </p>

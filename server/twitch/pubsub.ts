@@ -10,7 +10,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
-import { wsProxyAgent } from '../proxy';
+import { pickWsAgent } from '../proxy';
 import { PUBSUB_URL } from './constants';
 
 const PING_INTERVAL_MS = 4 * 60 * 1000;
@@ -58,6 +58,8 @@ export interface PubSubOptions {
   onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
   /** Логировать незнакомые топики/типы — чтобы поймать новые фичи Twitch. */
   debugUnknown?: boolean;
+  /** Прокси-цепочка аккаунта для WebSocket. */
+  getProxyChain?: () => Array<string | null>;
 }
 
 export class TwitchPubSub extends EventEmitter {
@@ -82,8 +84,14 @@ export class TwitchPubSub extends EventEmitter {
 
   connect(): void {
     if (this.socket || this.closed) return;
+    void this.openSocket();
+  }
 
-    const socket = new WebSocket(PUBSUB_URL, wsProxyAgent() ? { agent: wsProxyAgent()! } : undefined);
+  private async openSocket(): Promise<void> {
+    const agent = await pickWsAgent(this.options.getProxyChain?.() ?? []);
+    if (this.socket || this.closed) return;
+
+    const socket = new WebSocket(PUBSUB_URL, agent ? { agent } : undefined);
     this.socket = socket;
 
     socket.on('open', async () => {
@@ -127,6 +135,27 @@ export class TwitchPubSub extends EventEmitter {
     }
     this.socket?.close();
     this.socket = null;
+  }
+
+  /** Переподключение с новым прокси (настройки аккаунта изменились). */
+  reconnect(): void {
+    if (this.closed) return;
+    this.stopPing();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      socket.removeAllListeners();
+      try {
+        socket.terminate();
+      } catch {
+        // сокет уже закрыт
+      }
+    }
+    void this.openSocket();
   }
 
   // --------------------------------------------------------------- internals

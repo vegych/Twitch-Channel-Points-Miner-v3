@@ -11,6 +11,7 @@
  */
 
 import { GoogleGenAI } from '@google/genai';
+import { fetchWithProxy } from '../proxy';
 
 export interface AdvisorOutcome {
   id: string;
@@ -77,6 +78,8 @@ export class AiAdvisor {
   private activeModel: string | null = null;
   /** Последняя причина отказа модели — для лога «ИИ не ответил». */
   private lastError: string | null = null;
+  /** Прокси-цепочка текущего запроса (аккаунт → назначение «ИИ»). */
+  private proxyChain: Array<string | null> = [];
 
   get lastFailure(): string | null {
     return this.lastError;
@@ -84,7 +87,16 @@ export class AiAdvisor {
 
   constructor(private readonly options: AdvisorOptions = {}) {
     const key = options.geminiApiKey ?? process.env.GEMINI_API_KEY;
-    this.gemini = !options.baseUrl && key ? new GoogleGenAI({ apiKey: key }) : null;
+    this.gemini = !options.baseUrl && key
+      ? new GoogleGenAI({
+          apiKey: key,
+          // SDK берёт fetch из опций: подменяем его на прокси-клиент.
+          httpOptions: {
+            fetch: ((input: any, init: any) =>
+              fetchWithProxy(input, init ?? {}, this.proxyChain)) as any,
+          },
+        })
+      : null;
   }
 
   get enabled(): boolean {
@@ -99,9 +111,10 @@ export class AiAdvisor {
   async advise(
     context: AdvisorContext,
     cacheKey?: string,
-    options: { timeoutMs?: number } = {},
+    options: { timeoutMs?: number; proxyChain?: Array<string | null> } = {},
   ): Promise<PredictionAdvice | null> {
     if (!this.enabled) return null;
+    this.proxyChain = options.proxyChain ?? [];
     if (cacheKey) {
       const cached = this.cache.get(cacheKey);
       if (cached) return cached;
@@ -193,7 +206,7 @@ export class AiAdvisor {
 
   private async callOpenAiCompatible(prompt: string): Promise<string> {
     const baseUrl = (this.options.baseUrl ?? process.env.AI_BASE_URL ?? '').replace(/\/+$/, '');
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const res = await fetchWithProxy(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -210,7 +223,7 @@ export class AiAdvisor {
           { role: 'user', content: prompt },
         ],
       }),
-    });
+    }, this.proxyChain);
 
     if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const data = await res.json();

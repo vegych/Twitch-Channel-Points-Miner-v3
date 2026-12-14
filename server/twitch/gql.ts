@@ -106,6 +106,8 @@ export interface GqlClientOptions {
   burst?: number;
   /** Колбэк при 429, чтобы панель показала паузу. */
   onRateLimit?: (waitMs: number) => void;
+  /** Прокси-цепочка аккаунта для Twitch. */
+  proxyChain?: () => Array<string | null>;
 }
 
 class TokenRejectedError extends GqlError {}
@@ -149,7 +151,7 @@ export class TwitchGql {
     const res = await request(
       GQL_URL,
       { method: 'POST', headers: this.headers(extra), body: JSON.stringify(body) },
-      { limiter: this.limiter },
+      { limiter: this.limiter, proxyChain: this.options.proxyChain?.() ?? [] },
     );
 
     if (res.status === 401) throw new TokenRejectedError('Twitch отклонил OAuth-токен (401)');

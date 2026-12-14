@@ -51,6 +51,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   retries?: number;
   limiter?: RateLimiter;
+  /** Цепочка прокси конкретного аккаунта/назначения. */
+  proxyChain?: Array<string | null>;
 }
 
 export interface RequestResult {
@@ -59,12 +61,14 @@ export interface RequestResult {
   text: string;
 }
 
+import { fetchWithProxy } from '../proxy';
+
 export async function request(
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: string | URLSearchParams } = {},
   opts: RequestOptions = {},
 ): Promise<RequestResult> {
-  const { timeoutMs = 15_000, retries = 2, limiter } = opts;
+  const { timeoutMs = 15_000, retries = 2, limiter, proxyChain = [] } = opts;
   let attempt = 0;
 
   for (;;) {
@@ -73,12 +77,12 @@ export async function request(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
+      const res = await fetchWithProxy(url, {
         method: init.method ?? 'GET',
         headers: init.headers,
-        body: init.body,
+        body: init.body as any,
         signal: controller.signal,
-      });
+      }, proxyChain);
       const text = await res.text();
 
       if ((res.status === 429 || res.status >= 500) && attempt < retries) {

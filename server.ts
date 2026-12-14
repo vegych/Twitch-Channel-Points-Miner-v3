@@ -34,7 +34,7 @@ import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
 import { bus, history, initHistory, log } from './server/bus';
-import { applyProxy, wsProxyAgent } from './server/proxy';
+import { applyProxy, telegramProxyChain } from './server/proxy';
 import { checkPassword, clearCookie, isPasswordEnabled, isBrowserDisabled, sessionCookie, sessionInfo } from './server/auth';
 import { validateInitData, diagnoseInitData } from './server/telegram/auth';
 import { TelegramBot } from './server/telegram/bot';
@@ -141,6 +141,7 @@ const telegramBot = new TelegramBot({
   allowedIds: telegramAllowedIds,
   miniAppUrl: process.env.MINIAPP_URL,
   getLanguage: () => normalizeLanguage(store.readSync().minerSettings?.language),
+  getProxyChain: () => telegramProxyChain(store.readSync()),
   handlers: createTelegramHandlers({ store, miner }),
   // Панель хранит выбранные события в minerSettings.notifications.telegram.events.
   isEventEnabled: async (event: any) => {
