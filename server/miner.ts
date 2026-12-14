@@ -716,8 +716,7 @@ export class AccountRuntime {
       // Стрим может мигать (рестарт/реклама) — не пишем «online» чаще раза в 15 минут.
       if (now - lastLogged > 15 * 60_000) {
         this.onlineLoggedAt.set(channelId, now);
-        const streamGame = this.tracked.get(channelId)?.game ?? null;
-        log('success', `🥳 ${streamerWithPoints(withGame(login, streamGame), points)} is Online!`, {
+        log('success', `🥳 ${streamerWithPoints(login, points)} is Online!`, {
           category: 'SYSTEM',
           accountId: this.account.id,
           streamer: login,
@@ -736,8 +735,7 @@ export class AccountRuntime {
 
       // Короткий обрыв (рестарт стрима) не считаем оффлайном в логе.
       if (now - lastLogged > 2 * 60_000) {
-        const streamGame = this.tracked.get(channelId)?.game ?? null;
-        log('info', `😴 ${streamerWithPoints(withGame(login, streamGame), points)} is Offline!`, {
+        log('info', `😴 ${streamerWithPoints(login, points)} is Offline!`, {
           category: 'SYSTEM',
           accountId: this.account.id,
           streamer: login,
