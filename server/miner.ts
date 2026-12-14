@@ -349,12 +349,9 @@ export class AccountRuntime {
       if (picked.length >= 2) break;
     }
 
-    const coversCampaign = picked.some((login) => plan.has(login.toLowerCase()));
-    if (!coversCampaign && dropTargets.length > 0 && picked.length > 0) {
-      const [bestLogin] = dropTargets[0];
-      if (!picked.includes(bestLogin)) picked[picked.length - 1] = bestLogin;
-    }
-
+    // Стрики имеют приоритет: канал из очереди стриков не вытесняем дропсами
+    // (раньше единственный стрик-слот заменялся drop-каналом, и, например,
+    // streamer_b мог вообще не смотреть). Дропы занимают только оставшиеся слоты.
     for (const [login] of dropTargets) {
       add(login);
       if (picked.length >= 2) break;

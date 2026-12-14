@@ -160,11 +160,13 @@ const telegramBot = new TelegramBot({
   isEventEnabled: async (event: any) => {
     const config = await store.read();
     const events = config.minerSettings?.notifications?.telegram?.events;
-    if (!Array.isArray(events) || events.length === 0) return true;
-
     const type = classifyTelegramEvent(event);
-    if (!type) return true; // служебное/ошибки не отсекаем
 
+    // Системные/служебные строки в Telegram не дублируем (в панели они остаются).
+    // Исключение — уведомление о новой версии.
+    if (!type) return Boolean(event?.updateAvailable);
+
+    if (!Array.isArray(events) || events.length === 0) return true;
     return events.includes(type);
   },
 });
