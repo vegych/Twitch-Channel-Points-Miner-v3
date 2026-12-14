@@ -2798,18 +2798,20 @@ export const WebPanelSimulator: React.FC = () => {
                   <table className="w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 font-mono">
-                        <th className="pb-3 font-medium w-[36%] md:w-auto">Стример</th>
-                        <th className="pb-3 font-medium w-[20%] md:w-auto text-center">Статус</th>
+                        <th className="pb-3 font-medium w-[39%] md:w-auto">Стример</th>
+                        <th className="pb-3 font-medium text-center md:text-right w-[18%] md:w-auto">
+                          <span className="md:hidden">Сегодня</span>
+                          <span className="hidden md:inline">Нафармлено сегодня</span>
+                        </th>
                         <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
                         <th className="pb-3 font-medium text-right w-[22%] md:w-auto pr-1">
-                          <span className="md:hidden leading-tight">Баланс<span className="block text-[9px] text-emerald-400/80">+ сегодня</span></span>
+                          <span className="md:hidden">Баланс</span>
                           <span className="hidden md:inline">Текущий баланс</span>
                         </th>
-                        <th className="pb-3 font-medium text-right hidden md:table-cell">Нафармлено сегодня</th>
                         <th className="pb-3 font-medium text-center hidden md:table-cell">Стрик просмотра</th>
                         <th className="pb-3 font-medium text-center hidden md:table-cell">Сбор Drops</th>
                         <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
-                        <th className="pb-3 font-medium text-center w-[22%] md:w-auto text-[10px] md:text-xs">Действия</th>
+                        <th className="pb-3 font-medium text-center w-[21%] md:w-auto text-[10px] md:text-xs">Действия</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-850">
@@ -2873,7 +2875,15 @@ export const WebPanelSimulator: React.FC = () => {
                               }`}
                             >
                               <td className="py-3 font-bold text-white min-w-0">
-                                <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    role="img"
+                                    aria-label={s.isOnline ? "LIVE" : "Оффлайн"}
+                                    title={s.isOnline ? "LIVE (Фарм)" : "Оффлайн"}
+                                    className={`w-2 h-2 rounded-full shrink-0 ${
+                                      s.isOnline ? "bg-emerald-400" : "bg-rose-500"
+                                    }`}
+                                  />
                                   {s.avatarUrl ? (
                                     <img
                                       src={s.avatarUrl}
@@ -2891,7 +2901,7 @@ export const WebPanelSimulator: React.FC = () => {
                                     </div>
                                   )}
                                   <div className="min-w-0">
-                                    <span className={`block truncate max-w-[120px] md:max-w-none ${isExpanded ? "text-purple-300 font-extrabold" : ""}`}>
+                                    <span className={`block truncate max-w-[110px] md:max-w-none ${isExpanded ? "text-purple-300 font-extrabold" : ""}`}>
                                       {s.name}
                                     </span>
                                     <span className="block md:hidden text-[10px] font-normal text-slate-400 truncate">
@@ -2900,25 +2910,12 @@ export const WebPanelSimulator: React.FC = () => {
                                   </div>
                                 </div>
                               </td>
-                              <td className="py-3 text-center">
-                                <span
-                                  role="img"
-                                  aria-label={s.isOnline ? "LIVE" : "Оффлайн"}
-                                  title={s.isOnline ? "LIVE (Фарм)" : "Оффлайн"}
-                                  className={`inline-block w-2.5 h-2.5 rounded-full ${
-                                    s.isOnline ? "bg-emerald-400" : "bg-rose-500"
-                                  }`}
-                                />
+                              <td className="py-3 text-center md:text-right font-mono text-emerald-400 font-bold whitespace-nowrap">
+                                +{s.pointsToday.toLocaleString()}
                               </td>
                               <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
                               <td className="py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap pr-1">
-                                <div>{s.points.toLocaleString()}<span className="hidden sm:inline"> points</span></div>
-                                <div className="md:hidden text-[10px] text-emerald-400 font-bold">
-                                  +{s.pointsToday.toLocaleString()}
-                                </div>
-                              </td>
-                              <td className="py-3 text-right font-mono text-emerald-400 font-bold hidden md:table-cell">
-                                +{s.pointsToday.toLocaleString()}
+                                {s.points.toLocaleString()}<span className="hidden sm:inline"> points</span>
                               </td>
                               <td className="py-3 text-center hidden md:table-cell">
                                 {s.streakToday ? (
@@ -3014,7 +3011,7 @@ export const WebPanelSimulator: React.FC = () => {
                             {/* SEPARATE EXPANDABLE GRAPH ROW OPENING DIRECTLY BENEATH STREAMER ROW */}
                             {isExpanded && (
                               <tr className="bg-slate-950/90 border-b-2 border-purple-900/60 animate-in fade-in">
-                                <td colSpan={9} className="p-2 sm:p-4">
+                                <td colSpan={8} className="p-2 sm:p-4">
                                   <div className="rounded-xl bg-[#121524] border border-purple-900/40 p-3 sm:p-4 space-y-3 shadow-inner">
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-b border-slate-800 pb-2 text-xs font-mono">
                                       <span className="font-bold text-white flex items-center gap-2 min-w-0">
