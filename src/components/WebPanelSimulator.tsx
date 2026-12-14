@@ -1391,7 +1391,7 @@ export const WebPanelSimulator: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
-        setConfigSaveStatus("✅ Настройки сохранены в config.json на сервере!");
+        setConfigSaveStatus("✅ Сохранено в config.json");
         setTimeout(() => setConfigSaveStatus(null), 3500);
       } else {
         setConfigSaveStatus(`❌ ${data.error || "Сервер отклонил config.json"}`);
@@ -2392,48 +2392,18 @@ export const WebPanelSimulator: React.FC = () => {
   // Account History Point Calculations (Safe for empty accounts)
   // 2. MAIN PANEL SCREEN
   return (
-    <div className="space-y-4 sm:space-y-6 text-slate-200">
+    <div className="space-y-4 sm:space-y-6 text-slate-200 w-full max-w-full min-w-0">
       {/* Top Main Browser Shell */}
       <div className="rounded-2xl bg-slate-950 border border-purple-900/50 shadow-2xl overflow-hidden">
-        {/* Header Bar */}
-        <div className="bg-slate-900 border-b border-slate-800 px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-3 rounded-full bg-rose-500/80 hidden sm:inline-block" />
-            <span className="w-3 h-3 rounded-full bg-amber-500/80 hidden sm:inline-block" />
-            <span className="w-3 h-3 rounded-full bg-emerald-500/80 hidden sm:inline-block" />
-            <div className="sm:ml-2 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] sm:text-xs font-mono text-slate-300 flex items-center gap-2">
-              {window.location.protocol === "https:" ? (
-                <Lock className="w-3 h-3 text-emerald-400" />
-              ) : (
-                <Unlock className="w-3 h-3 text-amber-400" />
-              )}
-              <span className="truncate max-w-[150px] sm:max-w-none">{window.location.host}</span>
-              <span className={window.location.protocol === "https:" ? "text-emerald-400 text-[10px] font-bold" : "text-amber-400 text-[10px] font-bold"}>
-                [{window.location.protocol === "https:" ? "HTTPS" : "HTTP"}]
-              </span>
-              <span className="text-slate-500">v{__APP_VERSION__}</span>
-              {updateInfo?.available && updateInfo.url && (
-                <a
-                  href={updateInfo.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={`Доступно обновление v${updateInfo.latest}`}
-                  className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 font-mono font-bold transition"
-                >
-                  ⬆ v{updateInfo.latest}
-                </a>
-              )}
-            </div>
-          </div>
-
-          {/* Account Switcher */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+        {/* Account Switcher */}
+        {accounts.length > 0 && (
+          <div className="bg-slate-900 border-b border-slate-800 px-3 py-2 sm:px-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto max-w-full">
               {accounts.map((acc) => (
                 <button
                   key={acc.id}
                   onClick={() => setSelectedAccountId(acc.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-3 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
                     selectedAccountId === acc.id
                       ? "bg-purple-600 text-white shadow-md shadow-purple-900/40"
                       : "text-slate-400 hover:text-white"
@@ -2448,9 +2418,8 @@ export const WebPanelSimulator: React.FC = () => {
                 </button>
               ))}
             </div>
-
           </div>
-        </div>
+        )}
 
         {/* Live Sync Banner */}
         {liveSyncMessage && (
@@ -2463,34 +2432,34 @@ export const WebPanelSimulator: React.FC = () => {
         )}
 
         {/* Navigation Tabs Bar */}
-        <div className="bg-slate-900/60 border-b border-slate-800 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-1">
+        <div className="bg-slate-900/60 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1 min-w-0">
             <button
               onClick={() => setActiveTab("dashboard")}
-              className={`py-3.5 px-4 text-xs font-bold transition-all flex items-center gap-2 border-b-2 cursor-pointer ${
+              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
                 activeTab === "dashboard"
                   ? "border-purple-500 text-purple-300 font-extrabold"
                   : "border-transparent text-slate-400 hover:text-slate-200"
               }`}
             >
               <LayoutDashboard className="w-4 h-4 text-purple-400" />
-              <span>📊 Статистика поинтов (Дашборд)</span>
+              <span>Статистика</span>
             </button>
 
             <button
               onClick={() => setActiveTab("settings")}
-              className={`py-3.5 px-4 text-xs font-bold transition-all flex items-center gap-2 border-b-2 cursor-pointer ${
+              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
                 activeTab === "settings"
                   ? "border-purple-500 text-purple-300 font-extrabold"
                   : "border-transparent text-slate-400 hover:text-slate-200"
               }`}
             >
               <Sliders className="w-4 h-4 text-purple-400" />
-              <span>⚙️ Все Настройки</span>
+              <span>Настройки</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2">
             <select
               value={language}
               onChange={(e) => handleLanguageChange(normalizeLanguage(e.target.value))}
@@ -2512,9 +2481,9 @@ export const WebPanelSimulator: React.FC = () => {
         </div>
 
         {/* Panel Main Content Area */}
-        <div className="p-6 space-y-6">
+        <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
           {activeTab === "dashboard" && (
-            <div className="space-y-6 animate-in fade-in duration-200">
+            <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
               {/* If no accounts exist yet in config.json, offer 1-click startup */}
               {accounts.length === 0 && (
                 <div className="bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/60 border border-purple-800/80 rounded-xl p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
@@ -2557,7 +2526,7 @@ export const WebPanelSimulator: React.FC = () => {
               )}
 
               {/* Account Overview Bar (3 CLEAN CARDS: 1. Баланс, 2. Каналы, 3. Статус процесса с простым значком) */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
                 {/* CARD 1: ACCOUNT POINTS BALANCE */}
                 <div className="space-y-1 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
                   <span className="text-xs text-slate-400 flex items-center gap-1.5 font-bold">
@@ -2597,7 +2566,7 @@ export const WebPanelSimulator: React.FC = () => {
                   <span className="text-xs text-slate-400 font-bold block">
                     Статус процесса:
                   </span>
-                  <div className="flex items-center justify-between gap-3 pt-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex items-center gap-2">
                       {selectedAccount.status === "running" ? (
                         <div className="flex items-center gap-2">
@@ -2646,7 +2615,7 @@ export const WebPanelSimulator: React.FC = () => {
               </div>
 
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div>
                     <h4 className="font-bold text-white text-sm flex items-center gap-2">
@@ -2658,15 +2627,15 @@ export const WebPanelSimulator: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center lg:justify-end">
+ 
                     <button
                       type="button"
                       onClick={() => {
                         setActiveTab("settings");
                         setActiveSettingsSection("blacklist");
                       }}
-                      className="px-2.5 py-1.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 font-mono text-[11px] font-bold border border-rose-800/50 flex items-center gap-1.5 cursor-pointer transition"
+                      className="justify-center whitespace-nowrap px-2.5 py-1.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 font-mono text-[11px] font-bold border border-rose-800/50 flex items-center gap-1.5 cursor-pointer transition"
                       title="Перейти к управлению Черным Списком"
                     >
                       <Ban className="w-3.5 h-3.5 text-rose-400" />
@@ -2680,22 +2649,22 @@ export const WebPanelSimulator: React.FC = () => {
                         notifyHotReload("⚡ Запрошены актуальные поинты и онлайн-статусы с Twitch!");
                       }}
                       disabled={isCheckingLiveStreams}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
+                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
                       title="Немедленно обновить балансы очков, серии просмотров и онлайн всех каналов"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isCheckingLiveStreams ? "animate-spin" : ""}`} />
-                      <span>{isCheckingLiveStreams ? "Обновление..." : "⚡ Обновить поинты и статус"}</span>
+                      <span>{isCheckingLiveStreams ? "Обновление..." : "Обновить поинты"}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
                       disabled={isSyncingFollows}
-                      className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
+                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
                       title="Сделать запрос к Twitch API и получить каналы ваших подписок"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFollows ? "animate-spin" : ""}`} />
-                      <span>{isSyncingFollows ? "Опрос Twitch..." : "🔄 Синхронизировать подписки"}</span>
+                      <span>{isSyncingFollows ? "Опрос Twitch..." : "Синхронизировать"}</span>
                     </button>
 
                     <button
@@ -2704,22 +2673,22 @@ export const WebPanelSimulator: React.FC = () => {
                         setSyncFollowsStatus(null);
                         setShowFollowsSyncModal(true);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-purple-800/40 transition"
+                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-purple-800/40 transition"
                       title="Ввести или обновить список своих подписок вручную"
                     >
                       <FileCode2 className="w-3.5 h-3.5 text-purple-400" />
-                      <span>📋 Указать подписки</span>
+                      <span>Указать подписки</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Quick Add Streamer Bar with Blacklist Protection */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                  <div className="flex items-center gap-2 flex-1">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+                  <div className="flex items-center gap-2 flex-1 min-w-0">
                     <Tv className="w-4 h-4 text-purple-400 shrink-0" />
                     <input
                       type="text"
-                      placeholder="Добавить свой отслеживаемый канал Twitch (например: streamer_e, streamer_b)..."
+                      placeholder="Канал Twitch, например streamer"
                       value={quickStreamerInput}
                       onChange={(e) => setQuickStreamerInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -2727,7 +2696,7 @@ export const WebPanelSimulator: React.FC = () => {
                           handleQuickAddStreamer(quickStreamerInput.trim());
                         }
                       }}
-                      className="bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 flex-1 font-mono"
+                      className="bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 flex-1 min-w-0 font-mono"
                     />
                     <button
                       type="button"
@@ -2736,14 +2705,14 @@ export const WebPanelSimulator: React.FC = () => {
                           handleQuickAddStreamer(quickStreamerInput.trim());
                         }
                       }}
-                      className="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
+                      className="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition shrink-0 whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>+ Добавить</span>
+                      <span>Добавить</span>
                     </button>
                   </div>
 
-                  <div className="text-[11px] font-mono text-slate-400 flex items-center gap-2">
+                  <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 shrink-0 whitespace-nowrap">
                     <span>Активно каналов:</span>
                     <strong className="text-white font-bold">{selectedAccount.streamers.length}</strong>
                   </div>
@@ -2825,19 +2794,22 @@ export const WebPanelSimulator: React.FC = () => {
                     </div>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <div className="overflow-x-auto max-w-full">
+                  <table className="w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 font-mono">
-                        <th className="pb-3 font-medium">Стример</th>
-                        <th className="pb-3 font-medium">Статус</th>
-                        <th className="pb-3 font-medium">Категория</th>
-                        <th className="pb-3 font-medium text-right">Текущий баланс</th>
-                        <th className="pb-3 font-medium text-right">Нафармлено сегодня</th>
-                        <th className="pb-3 font-medium text-center">Стрик просмотра</th>
-                        <th className="pb-3 font-medium text-center">Сбор Drops</th>
-                        <th className="pb-3 font-medium text-center">График канала</th>
-                        <th className="pb-3 font-medium text-center">Действия</th>
+                        <th className="pb-3 font-medium w-[36%] md:w-auto">Стример</th>
+                        <th className="pb-3 font-medium w-[20%] md:w-auto">Статус</th>
+                        <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
+                        <th className="pb-3 font-medium text-right w-[22%] md:w-auto pr-1">
+                          <span className="md:hidden">Баланс</span>
+                          <span className="hidden md:inline">Текущий баланс</span>
+                        </th>
+                        <th className="pb-3 font-medium text-right hidden md:table-cell">Нафармлено сегодня</th>
+                        <th className="pb-3 font-medium text-center hidden md:table-cell">Стрик просмотра</th>
+                        <th className="pb-3 font-medium text-center hidden md:table-cell">Сбор Drops</th>
+                        <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
+                        <th className="pb-3 font-medium text-center w-[22%] md:w-auto text-[10px] md:text-xs">Действия</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-850">
@@ -2900,47 +2872,54 @@ export const WebPanelSimulator: React.FC = () => {
                                   : "hover:bg-slate-850/50"
                               }`}
                             >
-                              <td className="py-3 font-bold text-white flex items-center gap-2.5">
-                                {s.avatarUrl ? (
-                                  <img
-                                    src={s.avatarUrl}
-                                    alt={s.name}
-                                    onError={(e) => {
-                                      (e.target as HTMLElement).style.display = "none";
-                                    }}
-                                    className="w-7 h-7 rounded-lg object-cover shadow border border-slate-700/60 shrink-0"
-                                  />
-                                ) : (
-                                  <div
-                                    className={`w-7 h-7 rounded-lg bg-gradient-to-tr ${s.avatarBg} flex items-center justify-center text-[10px] text-white font-bold shadow shrink-0`}
-                                  >
-                                    {s.name.substring(0, 2).toUpperCase()}
+                              <td className="py-3 font-bold text-white min-w-0">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {s.avatarUrl ? (
+                                    <img
+                                      src={s.avatarUrl}
+                                      alt={s.name}
+                                      onError={(e) => {
+                                        (e.target as HTMLElement).style.display = "none";
+                                      }}
+                                      className="w-7 h-7 rounded-lg object-cover shadow border border-slate-700/60 shrink-0"
+                                    />
+                                  ) : (
+                                    <div
+                                      className={`w-7 h-7 rounded-lg bg-gradient-to-tr ${s.avatarBg} flex items-center justify-center text-[10px] text-white font-bold shadow shrink-0`}
+                                    >
+                                      {s.name.substring(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <span className={`block truncate max-w-[120px] md:max-w-none ${isExpanded ? "text-purple-300 font-extrabold" : ""}`}>
+                                      {s.name}
+                                    </span>
+                                    <span className="block md:hidden text-[10px] font-normal text-slate-400 truncate">
+                                      {s.game}{s.pointsToday ? ` · +${s.pointsToday.toLocaleString()}` : ""}
+                                    </span>
                                   </div>
-                                )}
-                                <span className={isExpanded ? "text-purple-300 font-extrabold" : ""}>
-                                  {s.name}
-                                </span>
+                                </div>
                               </td>
                               <td className="py-3">
                                 {s.isOnline ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                                    LIVE (Фарм)
+                                    LIVE<span className="hidden sm:inline"> (Фарм)</span>
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400 whitespace-nowrap">
                                     Оффлайн
                                   </span>
                                 )}
                               </td>
-                              <td className="py-3 text-slate-300">{s.game}</td>
-                              <td className="py-3 text-right font-mono font-bold text-amber-400">
-                                {s.points.toLocaleString()} points
+                              <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
+                              <td className="py-3 text-right font-mono font-bold text-amber-400 whitespace-nowrap pr-1">
+                                {s.points.toLocaleString()}<span className="hidden sm:inline"> points</span>
                               </td>
-                              <td className="py-3 text-right font-mono text-emerald-400 font-bold">
+                              <td className="py-3 text-right font-mono text-emerald-400 font-bold hidden md:table-cell">
                                 +{s.pointsToday.toLocaleString()}
                               </td>
-                              <td className="py-3 text-center">
+                              <td className="py-3 text-center hidden md:table-cell">
                                 {s.streakToday ? (
                                   <span
                                     title="Бонус WATCH_STREAK уже начислен сегодня"
@@ -2957,7 +2936,7 @@ export const WebPanelSimulator: React.FC = () => {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-3 text-center font-mono text-[11px] text-sky-300">
+                              <td className="py-3 text-center font-mono text-[11px] text-sky-300 hidden md:table-cell">
                                 {s.isOnline && s.dropsProgress && s.dropsProgress !== "—" && s.dropsProgress !== "0/120 (0%)" ? (
                                   <div className="flex items-center justify-center gap-1.5">
                                     <Gift className="w-3.5 h-3.5 text-sky-400" />
@@ -2967,7 +2946,7 @@ export const WebPanelSimulator: React.FC = () => {
                                   <span className="text-slate-600 text-xs">—</span>
                                 )}
                               </td>
-                              <td className="py-3 text-center">
+                              <td className="py-3 text-center hidden md:table-cell">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -2981,12 +2960,12 @@ export const WebPanelSimulator: React.FC = () => {
                                   }`}
                                 >
                                   <BarChart2 className="w-3 h-3" />
-                                  <span>{isExpanded ? "Скрыть график" : "📊 График канала"}</span>
+                                  <span>{isExpanded ? "Скрыть" : "График"}</span>
                                   {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                                 </button>
                               </td>
-                              <td className="py-3 text-center">
-                                <div className="flex items-center justify-center gap-1.5">
+                              <td className="py-3 text-center pl-1">
+                                <div className="flex items-center justify-center gap-0 sm:gap-1.5">
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -3011,11 +2990,11 @@ export const WebPanelSimulator: React.FC = () => {
                                       e.stopPropagation();
                                       handleDirectAddToBlacklist(s.name);
                                     }}
-                                    className="px-2 py-1 rounded-lg bg-rose-950/60 text-rose-300 hover:bg-rose-900 hover:text-white border border-rose-800/50 cursor-pointer text-[10px] font-bold flex items-center gap-1 transition"
+                                    className="px-1 sm:px-2 py-1 rounded-lg bg-rose-950/60 text-rose-300 hover:bg-rose-900 hover:text-white border border-rose-800/50 cursor-pointer text-[10px] font-bold flex items-center gap-1 transition"
                                     title="Занести канал в Черный Список (никогда не фармить)"
                                   >
                                     <Ban className="w-3 h-3 text-rose-400" />
-                                    <span>В ЧС</span>
+                                    <span className="hidden sm:inline">В ЧС</span>
                                   </button>
                                   <button
                                     onClick={(e) => {
@@ -3034,16 +3013,17 @@ export const WebPanelSimulator: React.FC = () => {
                             {/* SEPARATE EXPANDABLE GRAPH ROW OPENING DIRECTLY BENEATH STREAMER ROW */}
                             {isExpanded && (
                               <tr className="bg-slate-950/90 border-b-2 border-purple-900/60 animate-in fade-in">
-                                <td colSpan={9} className="p-4">
-                                  <div className="rounded-xl bg-[#121524] border border-purple-900/40 p-4 space-y-3 shadow-inner">
-                                    <div className="flex justify-between items-center border-b border-slate-800 pb-2 text-xs font-mono">
-                                      <span className="font-bold text-white flex items-center gap-2">
-                                        <BarChart2 className="w-4 h-4 text-purple-400" />
-                                        <span>Индивидуальная статистика канала: <strong className="text-purple-300 text-sm">{s.name}</strong></span>                                      </span>
+                                <td colSpan={9} className="p-2 sm:p-4">
+                                  <div className="rounded-xl bg-[#121524] border border-purple-900/40 p-3 sm:p-4 space-y-3 shadow-inner">
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-b border-slate-800 pb-2 text-xs font-mono">
+                                      <span className="font-bold text-white flex items-center gap-2 min-w-0">
+                                        <BarChart2 className="w-4 h-4 text-purple-400 shrink-0" />
+                                        <span className="truncate">Статистика: <strong className="text-purple-300">{s.name}</strong></span>
+                                      </span>
 
-                                      <div className="flex items-center gap-3">
-                                        <span className="text-emerald-400 font-bold">Винрейт ставок: {s.winRate}%</span>
-                                        <span className="text-amber-400 font-bold">Текущий баланс: {s.points.toLocaleString()} pts</span>
+                                      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                                        <span className="text-emerald-400 font-bold">Винрейт: {s.winRate}%</span>
+                                        <span className="text-amber-400 font-bold">Баланс: {s.points.toLocaleString()} pts</span>
                                       </div>
                                     </div>
 
@@ -3435,10 +3415,10 @@ export const WebPanelSimulator: React.FC = () => {
 
           {/* TAB 2: SETTINGS */}
           {activeTab === "settings" && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <div className="border-b border-slate-800 pb-4 flex items-center justify-between">
+            <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
+              <div className="border-b border-slate-800 pb-4 flex flex-col gap-3 sm:flex-row sm:items-center justify-between">
                 <div>
-                  <h3 className="text-xl font-extrabold text-white flex items-center gap-2">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
                     <Sliders className="w-5 h-5 text-purple-400" />
                     <span>Центр управления настройками и ИИ</span>
                   </h3>
@@ -3447,7 +3427,7 @@ export const WebPanelSimulator: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2" data-no-i18n>
+                <div className="flex items-center gap-2 self-end sm:self-auto" data-no-i18n>
                   <Globe className="w-4 h-4 text-purple-300" />
                   <select
                     value={language}
@@ -3507,33 +3487,35 @@ export const WebPanelSimulator: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                <div className="flex flex-col gap-2 w-full sm:w-auto sm:items-end">
                   {configSaveStatus && (
-                    <span className="text-xs font-mono font-bold text-emerald-400 animate-in fade-in">
+                    <span className="text-[11px] font-mono font-bold text-emerald-400 animate-in fade-in w-full sm:text-right">
                       {configSaveStatus}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => saveConfigToServer()}
-                    disabled={isSavingConfig}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 shadow transition cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{isSavingConfig ? "Сохранение..." : "💾 Сохранить"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadServerConfig();
-                      notifyHotReload("Настройки перезагружены из config.json");
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-[11px] flex items-center gap-1 border border-slate-700 cursor-pointer"
-                    title="Перезагрузить с диска"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Перечитать</span>
-                  </button>
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => saveConfigToServer()}
+                      disabled={isSavingConfig}
+                      className="flex-1 sm:flex-none justify-center px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 shadow transition cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingConfig ? "Сохранение..." : "Сохранить"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadServerConfig();
+                        notifyHotReload("Настройки перезагружены из config.json");
+                      }}
+                      className="flex-1 sm:flex-none justify-center px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-mono text-[11px] flex items-center gap-1 border border-slate-700 cursor-pointer"
+                      title="Перезагрузить с диска"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Перечитать</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -5487,6 +5469,19 @@ export const WebPanelSimulator: React.FC = () => {
                     <p className="text-xs text-slate-400 mt-1">
                       Telegram-логи, импорт данных с ПК, батарея и логи движка.
                     </p>
+                    <div className="flex items-center gap-2 flex-wrap pt-1.5 text-[10px] font-mono text-slate-500">
+                      <span>Версия v{__APP_VERSION__}</span>
+                      {updateInfo?.available && updateInfo.url && (
+                        <a
+                          href={updateInfo.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25 font-bold transition"
+                        >
+                          ⬆ Доступно v{updateInfo.latest}
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

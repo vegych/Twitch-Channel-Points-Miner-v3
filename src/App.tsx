@@ -65,9 +65,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <LoginGate>
-        <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col font-sans selection:bg-purple-600 selection:text-white">
+        <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col font-sans selection:bg-purple-600 selection:text-white overflow-x-hidden">
           {/* Main Content Area - Web Panel Simulator */}
-          <main className="flex-1 w-full">
+          <main className="flex-1 w-full min-w-0">
             <WebPanelSimulator />
           </main>
 
