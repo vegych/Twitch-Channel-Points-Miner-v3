@@ -2,7 +2,7 @@
 
 Self-hosted Twitch Channel Points miner with a Telegram Mini App, AI-powered predictions, automatic drops, raids and watch streaks.
 
-This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs on your own server, the browser panel is closed by default, and the only control surface is a Telegram bot + Mini App.
+This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally or on your own server, the interface is a browser/WebView panel, and Telegram can be used only for logs or as a Mini App.
 
 ## Features
 
@@ -18,6 +18,7 @@ This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mini
 - **Plain watch order** — points descending/ascending, follow date, or random.
 - **Telegram bot** — the same log lines as the panel, event filters, `/start`, `/panel`, `/pause`, `/resume`.
 - **Mini App** — authorization by Telegram `initData`; browser login is disabled by default.
+- **Local interface** — `OPEN_BROWSER=true` opens the panel in a browser at startup; Telegram then only forwards logs.
 - **No hardcoded channels** — the channel list is synchronized from your Twitch follows.
 
 ## Requirements
@@ -122,13 +123,15 @@ Use nginx/Caddy or your own reverse proxy with HTTPS; set `MINIAPP_URL` manually
 ## Windows quick start
 
 1. Unpack `twitch-miner-windows-x64.zip`.
-2. Copy `.env.example` to `.env` and fill in at least:
+2. Copy `.env.example` to `.env`. For a local interface without the Telegram Mini App:
    ```ini
-   TELEGRAM_BOT_TOKEN=123456:ABC...
-   TELEGRAM_CHAT_ID=123456789
-   MINIAPP_URL=https://your-public-url
+   PANEL_BROWSER_DISABLED=false
+   OPEN_BROWSER=true
+   # recommended if other users share the PC:
+   PANEL_PASSWORD=your-password
    ```
-3. Run `twitch-miner.exe`.
+   For Telegram logs, fill in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+3. Run `twitch-miner.exe`. With `OPEN_BROWSER=true` the browser opens automatically.
 
 Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. The panel listens on `http://127.0.0.1:3000` only by default.
 
@@ -141,6 +144,17 @@ cloudflared tunnel --url http://127.0.0.1:3000
 Put the resulting URL into `MINIAPP_URL` and restart the exe.
 
 > The executable is not code-signed. Windows SmartScreen/Defender may ask for confirmation — choose “More info → Run anyway” if you trust the build.
+
+## Android (POC)
+
+A standalone APK: the same Node server runs inside the app and the UI opens in a WebView. No PC is needed; Telegram is used only for logs.
+
+- Build instructions: [`android/README.md`](android/README.md).
+- Requires `arm64-v8a`, Android 8+.
+- The app holds a foreground service, wake lock and Wi-Fi lock.
+- Battery and traffic usage will be higher than usual: keep the phone charging and on Wi-Fi.
+- Do not run the PC version and the Android version at the same time with the same Twitch account and Telegram bot.
+- This is a POC build; regular releases need a permanent keystore.
 
 ## Telegram setup
 

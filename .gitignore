@@ -22,3 +22,5 @@ cookies/
 *.pkl
 .aistudio/
 bun.lock
+
+.cache/

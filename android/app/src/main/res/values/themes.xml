@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.TwitchMiner" parent="Theme.AppCompat.DayNight.DarkActionBar">
+        <item name="colorPrimary">#7C3AED</item>
+        <item name="colorPrimaryDark">#090D16</item>
+        <item name="colorAccent">#A78BFA</item>
+        <item name="android:windowBackground">#090D16</item>
+        <item name="android:statusBarColor">#090D16</item>
+    </style>
+</resources>

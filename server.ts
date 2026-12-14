@@ -15,6 +15,7 @@ import path from 'path';
 import fs from 'fs';
 import http from 'http';
 import https from 'https';
+import { spawn } from 'node:child_process';
 import selfsigned from 'selfsigned';
 import dotenv from 'dotenv';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -1010,7 +1011,7 @@ if (process.env.NODE_ENV !== 'production') {
     app.use(vite.middlewares);
   })().catch((err) => console.warn('[dev] Vite не запустился:', err));
 } else {
-  const distPath = path.join(ROOT, 'dist');
+  const distPath = process.env.DIST_DIR || path.join(ROOT, 'dist');
   app.use(express.static(distPath));
   app.get('*', (_req: Request, res: Response) => res.sendFile(path.join(distPath, 'index.html')));
 }
@@ -1045,8 +1046,27 @@ wss.on('connection', (socket) => {
 server.listen(PORT, HOST, () => {
   console.log(`🚀 Панель: http://${HOST}:${PORT}`);
   console.log(`   ИИ: ${advisor.enabled ? advisor.modelName : 'не настроен (GEMINI_API_KEY / AI_BASE_URL)'}`);
+  if (process.env.OPEN_BROWSER === 'true') {
+    // Локальный интерфейс: открываем браузер после старта сервера.
+    setTimeout(() => openLocalBrowser(`http://127.0.0.1:${PORT}`), 1500).unref?.();
+  }
   void bootstrap();
 });
+
+/** Открыть локальный интерфейс в браузере по умолчанию. */
+function openLocalBrowser(url: string): void {
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch {
+    // нет графической среды / браузера — не критично
+  }
+}
 
 async function bootstrap(): Promise<void> {
   await ensureSelfSignedCert();
