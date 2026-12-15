@@ -347,6 +347,14 @@ export const TELEGRAM_EVENTS_LIST = [
     badgeColor: "bg-amber-500/20 text-amber-300 border-amber-500/30",
   },
   {
+    id: "AI_UNSURE",
+    code: "Events.AI_UNSURE",
+    name: "ИИ не уверен — ставка по стратегии (AI_UNSURE)",
+    category: "🎲 Ставки и прогнозы",
+    description: "Уведомление, когда ИИ не набрал порог уверенности и решение принимает стратегия",
+    badgeColor: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
+  },
+  {
     id: "BET_FAILED",
     code: "Events.BET_FAILED",
     name: "Ошибка ставки (BET_FAILED)",
@@ -2137,6 +2145,10 @@ export const WebPanelSimulator: React.FC = () => {
                     game: payload.isOnline ? s.game : "Оффлайн",
                     status: payload.isOnline ? ("mining" as const) : ("idle" as const),
                     points: typeof payload.points === "number" ? payload.points : s.points,
+                    pointsToday:
+                      typeof payload.streamPoints === "number"
+                        ? Math.max(0, payload.streamPoints)
+                        : s.pointsToday,
                   }
                 : s,
             ),
@@ -2172,12 +2184,25 @@ export const WebPanelSimulator: React.FC = () => {
         if (payload?.type === "drops") applyDrops(payload);
         if (payload?.type === "status") applyStatus(payload);
 
-        // Сервер присылает авторитетное «сегодня» — не считаем его сами.
-        if (payload?.type === "points-stats" && typeof payload.today === "number") {
+        // Сервер присылает авторитетное «сегодня» (00:00–00:00) и сумму канала за стрим.
+        if (payload?.type === "points-stats") {
           setAccounts((prev) =>
-            prev.map((acc) =>
-              acc.id === payload.accountId ? { ...acc, pointsToday: payload.today } : acc,
-            ),
+            prev.map((acc) => {
+              if (acc.id !== payload.accountId) return acc;
+              const hasChannel =
+                typeof payload.channelLogin === "string" && typeof payload.streamPoints === "number";
+              return {
+                ...acc,
+                pointsToday: typeof payload.today === "number" ? payload.today : acc.pointsToday,
+                streamers: hasChannel
+                  ? acc.streamers.map((s) =>
+                      s.name.toLowerCase() === String(payload.channelLogin).toLowerCase()
+                        ? { ...s, pointsToday: Math.max(0, Number(payload.streamPoints) || 0) }
+                        : s,
+                    )
+                  : acc.streamers,
+              };
+            }),
           );
         }
 
@@ -2222,7 +2247,7 @@ export const WebPanelSimulator: React.FC = () => {
             const dailyByChannel = (data.channelDaily ?? {}) as Record<string, DailyEarned[]>;
             const streamers = acc.streamers.map((s) => ({
               ...s,
-              pointsToday: Math.max(0, Number(byChannel[s.name.toLowerCase()] ?? s.pointsToday ?? 0)),
+              pointsToday: Math.max(0, Number(byChannel[s.name.toLowerCase()] ?? 0)),
               streakToday: Boolean(streaks[s.name.toLowerCase()]?.today),
               streakDays: Number(streaks[s.name.toLowerCase()]?.count ?? 0),
               dailyHistory: Array.isArray(dailyByChannel[s.name.toLowerCase()])
@@ -2841,8 +2866,8 @@ export const WebPanelSimulator: React.FC = () => {
                       <tr className="border-b border-slate-800 text-slate-400 font-mono text-[10px] md:text-xs">
                         <th className="pb-3 font-medium w-[32%] md:w-auto pr-0.5 md:pr-1">Стример</th>
                         <th className="pb-3 font-medium text-center md:text-right w-[15%] md:w-auto">
-                          <span className="md:hidden">Сегодня</span>
-                          <span className="hidden md:inline">Нафармлено сегодня</span>
+                          <span className="md:hidden">За стрим</span>
+                          <span className="hidden md:inline">Нафармлено за стрим</span>
                         </th>
                         <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
                         <th className="pb-3 font-medium text-right w-[19%] md:w-auto pr-0 md:pr-1">

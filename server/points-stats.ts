@@ -37,6 +37,12 @@ interface DailyEarned {
   balance: number;
 }
 
+interface StreamWindow {
+  streamId: string;
+  startedAt: string;
+  endedAt: string | null;
+}
+
 const MAX_EVENTS = 50_000;
 const WRITE_DEBOUNCE_MS = 4000;
 
@@ -49,11 +55,18 @@ export class PointsStats {
   private timezone = 'Europe/Moscow';
   /** Дневная история из старого TCPM: accountId → login → дни. */
   private historicalDaily: Record<string, Record<string, DailyEarned[]>> = {};
+  /** Текущее/последнее окно стрима каждого канала — для «За стрим». */
+  private streamWindows: Record<string, Record<string, StreamWindow>> = {};
+  private readonly streamsFile: string;
+  private streamsDirty = false;
 
   constructor(
     private readonly file: string,
     private readonly channelHistoryFile?: string,
-  ) {}
+    streamsFile?: string,
+  ) {
+    this.streamsFile = streamsFile ?? path.join(path.dirname(file), 'streams.json');
+  }
 
   /** Сменить часовой пояс подсчёта «сегодня» (IANA, например Europe/Moscow). */
   setTimezone(timezone: unknown): void {
@@ -67,6 +80,11 @@ export class PointsStats {
     const date = moment(value);
     if (!date.isValid()) return String(value).slice(0, 10);
     return date.tz(this.timezone).format('YYYY-MM-DD');
+  }
+
+  /** Один и тот же календарный день в выбранном часовом поясе. */
+  sameDay(a: string | Date, b: string | Date): boolean {
+    return this.dayKey(a) === this.dayKey(b);
   }
 
   async load(): Promise<void> {
@@ -94,6 +112,108 @@ export class PointsStats {
         }
       }
     }
+
+    try {
+      const raw = await fs.readFile(this.streamsFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      const windows = parsed?.windows && typeof parsed.windows === 'object' ? parsed.windows : parsed;
+      if (windows && typeof windows === 'object') this.streamWindows = windows;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log('warn', `[stats] не удалось прочитать ${this.streamsFile}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** Отметить начало/продолжение стрима канала (для подсчёта «За стрим»). */
+  setStream(accountId: string, login: string, streamId: string, startedAt?: string | null): void {
+    const key = login.toLowerCase();
+    const account = (this.streamWindows[accountId] ??= {});
+    const prev = account[key];
+    const start = startedAt || prev?.startedAt || new Date().toISOString();
+
+    if (prev && prev.streamId === streamId) {
+      let changed = false;
+      if (startedAt && prev.startedAt !== startedAt) {
+        prev.startedAt = startedAt;
+        changed = true;
+      }
+      if (prev.endedAt !== null) {
+        prev.endedAt = null;
+        changed = true;
+      }
+      if (changed) this.notifyStreamWindow(accountId, login);
+      return;
+    }
+
+    account[key] = { streamId, startedAt: start, endedAt: null };
+    this.notifyStreamWindow(accountId, login);
+  }
+
+  /** Отметить окончание стрима: окно закрывается, сумма за стрим остаётся. */
+  endStream(accountId: string, login: string, streamId: string, startedAt?: string | null): void {
+    const key = login.toLowerCase();
+    const account = this.streamWindows[accountId];
+    const prev = account?.[key];
+
+    if (!prev) {
+      if (!startedAt) return;
+      (this.streamWindows[accountId] ??= {})[key] = {
+        streamId,
+        startedAt,
+        endedAt: new Date().toISOString(),
+      };
+      this.notifyStreamWindow(accountId, login);
+      return;
+    }
+
+    if (prev.streamId !== streamId || prev.endedAt) return;
+    if (startedAt && !prev.startedAt) prev.startedAt = startedAt;
+    prev.endedAt = new Date().toISOString();
+    this.notifyStreamWindow(accountId, login);
+  }
+
+  private notifyStreamWindow(accountId: string, login: string): void {
+    this.streamsDirty = true;
+    this.scheduleWrite();
+    // Обновляем «За стрим» в UI (сброс на новом стриме / финальная сумма после конца).
+    emitEvent({
+      type: 'points-stats',
+      accountId,
+      channelLogin: login,
+      today: this.today(accountId).total,
+      streamPoints: this.streamPointsForChannel(accountId, login),
+    });
+  }
+
+  /** Начисления по каналам за текущий (или последний) стрим, независимо от 00:00. */
+  streamPoints(accountId: string): Record<string, number> {
+    const windows = this.streamWindows[accountId] ?? {};
+    const now = Date.now();
+    const ranges = new Map<string, { start: number; end: number }>();
+
+    for (const [login, window] of Object.entries(windows)) {
+      const start = Date.parse(window.startedAt);
+      if (!Number.isFinite(start)) continue;
+      const end = window.endedAt ? Date.parse(window.endedAt) : now;
+      ranges.set(login, { start, end: Number.isFinite(end) ? end : now });
+    }
+
+    const out: Record<string, number> = {};
+    for (const event of this.events) {
+      if (event.accountId !== accountId) continue;
+      const key = String(event.login ?? '').toLowerCase();
+      const range = ranges.get(key);
+      if (!range) continue;
+      const at = Date.parse(event.at);
+      if (!Number.isFinite(at) || at < range.start || at > range.end) continue;
+      out[key] = (out[key] ?? 0) + event.delta;
+    }
+    return out;
+  }
+
+  streamPointsForChannel(accountId: string, login: string): number {
+    return this.streamPoints(accountId)[login.toLowerCase()] ?? 0;
   }
 
   /** Записать начисление из PubSub. */
@@ -111,6 +231,7 @@ export class PointsStats {
       accountId: event.accountId,
       channelLogin: event.login,
       today: this.today(event.accountId).total,
+      streamPoints: this.streamPointsForChannel(event.accountId, event.login),
     });
   }
 
@@ -240,9 +361,14 @@ export class PointsStats {
     const last = this.events.filter((event) => event.accountId === accountId).slice(-1)[0];
     const series = this.series(accountId);
 
+    const streamByChannel = this.streamPoints(accountId);
+
     return {
+      // Общий итог аккаунта — календарный день 00:00–00:00.
       today: today.total,
-      byChannel: today.byChannel,
+      todayByChannel: today.byChannel,
+      // Колонка канала «За стрим» — полный стрим, даже если он идёт после 00:00.
+      byChannel: streamByChannel,
       byReason: today.byReason,
       series,
       history: this.history(accountId),
@@ -267,19 +393,34 @@ export class PointsStats {
   }
 
   async flush(): Promise<void> {
-    if (!this.dirty) return;
-    this.dirty = false;
+    if (!this.dirty && !this.streamsDirty) return;
 
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    const json = JSON.stringify({ events: this.events }, null, 0);
+    if (this.dirty) {
+      this.dirty = false;
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      const json = JSON.stringify({ events: this.events }, null, 0);
+      try {
+        await fs.mkdir(path.dirname(this.file), { recursive: true });
+        await fs.writeFile(tmp, json, 'utf8');
+        await fs.rename(tmp, this.file);
+      } catch (err) {
+        this.dirty = true;
+        log('warn', `[stats] не удалось сохранить ${this.file}: ${(err as Error).message}`);
+      }
+    }
 
-    try {
-      await fs.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.writeFile(tmp, json, 'utf8');
-      await fs.rename(tmp, this.file);
-    } catch (err) {
-      this.dirty = true;
-      log('warn', `[stats] не удалось сохранить ${this.file}: ${(err as Error).message}`);
+    if (this.streamsDirty) {
+      this.streamsDirty = false;
+      const tmp = `${this.streamsFile}.${process.pid}.tmp`;
+      const json = JSON.stringify({ windows: this.streamWindows }, null, 0);
+      try {
+        await fs.mkdir(path.dirname(this.streamsFile), { recursive: true });
+        await fs.writeFile(tmp, json, 'utf8');
+        await fs.rename(tmp, this.streamsFile);
+      } catch (err) {
+        this.streamsDirty = true;
+        log('warn', `[stats] не удалось сохранить ${this.streamsFile}: ${(err as Error).message}`);
+      }
     }
   }
 }

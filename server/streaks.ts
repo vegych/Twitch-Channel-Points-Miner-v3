@@ -109,13 +109,21 @@ export class StreakStore {
    * Стрик привязан к стриму (streamId), а не к календарному дню:
    * стрим через полночь ничего не сбрасывает.
    */
-  onStreamStart(accountId: string, login: string, streamId: string, awardedStream: boolean | null = null): { reset: boolean; count: number } {
+  onStreamStart(
+    accountId: string,
+    login: string,
+    streamId: string,
+    awardedStream: boolean | null = null,
+    protectedDay = false,
+  ): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
     let reset = false;
 
     if (entry.streamId && entry.streamId !== streamId) {
       // Судьбу прошлого стрима решает его сохранённый флаг awarded.
-      if (!entry.awarded && entry.count > 0) reset = true;
+      // Если стример уже запускал стрим в этот день и стрик был получен —
+      // перезапуски в течение дня стрик не сбрасывают.
+      if (!entry.awarded && !protectedDay && entry.count > 0) reset = true;
       entry.count = reset ? 0 : entry.count;
       entry.streamId = streamId;
       entry.awarded = awardedStream === true;
@@ -138,13 +146,19 @@ export class StreakStore {
   }
 
   /** Стрим закончился. Стрик сгорает, только если WATCH_STREAK не был получен за этот стрим. */
-  onStreamEnd(accountId: string, login: string, streamId: string, awardedStream: boolean | null = null): { reset: boolean; count: number } {
+  onStreamEnd(
+    accountId: string,
+    login: string,
+    streamId: string,
+    awardedStream: boolean | null = null,
+    protectedDay = false,
+  ): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
     let reset = false;
 
     if (entry.streamId === streamId) {
       const awarded = awardedStream === null ? entry.awarded : awardedStream;
-      if (!awarded && entry.count > 0) {
+      if (!awarded && !protectedDay && entry.count > 0) {
         reset = true;
         entry.count = 0;
       }

@@ -581,6 +581,13 @@ export class AccountRuntime {
       if (!Number.isFinite(lastMs)) return null;
       return lastMs >= startMs;
     };
+    // Если WATCH_STREAK уже был получен в этот же календарный день —
+    // перезапуск стрима в течение дня не сбрасывает стрик.
+    const protectedSameDay = (login: string, startedAt: string | null): boolean => {
+      const lastAt = streakEvents[login.toLowerCase()]?.lastAt;
+      if (!lastAt) return false;
+      return this.deps.points.sameDay(lastAt, startedAt ?? new Date());
+    };
 
     // Закрываем стримы, которые закончились или сменили streamId.
     for (const [channelId, prev] of previous) {
@@ -592,7 +599,9 @@ export class AccountRuntime {
           prev.login,
           prev.streamId,
           awardedDuringStream(prev.login, prev.startedAt),
+          protectedSameDay(prev.login, prev.startedAt),
         );
+        this.deps.points.endStream(this.account.id, prev.login, prev.streamId, prev.startedAt);
         if (res.reset) {
           log('warn', `[${this.account.username}] 🔥 стрик ${prev.login} сброшен: WATCH_STREAK не получен`, {
             category: 'SYSTEM',
@@ -613,6 +622,13 @@ export class AccountRuntime {
         channel.login,
         channel.streamId,
         awardedThisStream,
+        protectedSameDay(channel.login, channel.startedAt ?? null),
+      );
+      this.deps.points.setStream(
+        this.account.id,
+        channel.login,
+        channel.streamId,
+        channel.startedAt ?? null,
       );
       if (res.reset) {
         log('warn', `[${this.account.username}] 🔥 стрик ${channel.login} сброшен: пропущен стрим без WATCH_STREAK`, {
@@ -723,7 +739,14 @@ export class AccountRuntime {
         });
       }
 
-      emitEvent({ type: 'status', accountId: this.account.id, channelLogin: login, isOnline: true, points });
+      emitEvent({
+        type: 'status',
+        accountId: this.account.id,
+        channelLogin: login,
+        isOnline: true,
+        points,
+        streamPoints: this.deps.points.streamPointsForChannel(this.account.id, login),
+      });
       // Новый онлайн → появляются топики предикшнов/playback.
       if (resync) await this.syncTopics();
       return;
@@ -742,7 +765,14 @@ export class AccountRuntime {
         });
       }
 
-      emitEvent({ type: 'status', accountId: this.account.id, channelLogin: login, isOnline: false, points });
+      emitEvent({
+        type: 'status',
+        accountId: this.account.id,
+        channelLogin: login,
+        isOnline: false,
+        points,
+        streamPoints: this.deps.points.streamPointsForChannel(this.account.id, login),
+      });
       if (resync) await this.syncTopics();
     }
   }
