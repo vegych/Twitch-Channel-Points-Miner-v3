@@ -87,6 +87,74 @@ export class PointsStats {
     return this.dayKey(a) === this.dayKey(b);
   }
 
+  /** YYYY-MM-DD в выбранном часовом поясе (для внешних отчётов). */
+  dayOf(value: string | Date): string {
+    return this.dayKey(value);
+  }
+
+  /** Получено по дням: старый TCPM (channel-history) + текущие события. */
+  earnedByDay(accountId: string): Map<string, number> {
+    const out = new Map<string, number>();
+    const historical = this.historicalDaily[accountId] ?? {};
+
+    for (const days of Object.values(historical)) {
+      if (!Array.isArray(days)) continue;
+      for (const day of days) {
+        if (!day?.date) continue;
+        out.set(day.date, (out.get(day.date) ?? 0) + Number(day.earned ?? 0));
+      }
+    }
+
+    // Там, где есть точные события points-earned, используем их вместо истории.
+    const eventTotals = new Map<string, number>();
+    for (const event of this.events) {
+      if (event.accountId !== accountId) continue;
+      const day = this.dayKey(event.at);
+      eventTotals.set(day, (eventTotals.get(day) ?? 0) + event.delta);
+    }
+    for (const [day, total] of eventTotals) out.set(day, total);
+
+    return out;
+  }
+
+  /** Ежедневный отчёт: получено / проиграно (ставки) за последние `days` дней. */
+  dailyReport(
+    accountId: string,
+    lostBets: Array<{ points: number; at: string }>,
+    days = 30,
+  ): {
+    days: Array<{ date: string; earned: number; lost: number }>;
+    totalEarned: number;
+    totalLost: number;
+    allTimeEarned: number;
+    allTimeLost: number;
+  } {
+    const earned = this.earnedByDay(accountId);
+    const lostByDay = new Map<string, number>();
+    let allTimeLost = 0;
+
+    for (const bet of lostBets) {
+      const day = this.dayKey(bet.at);
+      lostByDay.set(day, (lostByDay.get(day) ?? 0) + bet.points);
+      allTimeLost += bet.points;
+    }
+
+    const today = moment().tz(this.timezone).startOf('day');
+    const out: Array<{ date: string; earned: number; lost: number }> = [];
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const date = today.clone().subtract(i, 'days').format('YYYY-MM-DD');
+      out.push({ date, earned: earned.get(date) ?? 0, lost: lostByDay.get(date) ?? 0 });
+    }
+
+    return {
+      days: out,
+      totalEarned: out.reduce((sum, day) => sum + day.earned, 0),
+      totalLost: out.reduce((sum, day) => sum + day.lost, 0),
+      allTimeEarned: [...earned.values()].reduce((sum, value) => sum + value, 0),
+      allTimeLost,
+    };
+  }
+
   async load(): Promise<void> {
     if (this.loaded) return;
     this.loaded = true;

@@ -710,6 +710,11 @@ export const WebPanelSimulator: React.FC = () => {
   useDomTranslation(language);
   /** Перезапросить серверную статистику «за сегодня» после смены пояса. */
   const [statsRefreshToken, setStatsRefreshToken] = useState<number>(0);
+  const [showPointsStats, setShowPointsStats] = useState<boolean>(false);
+  const [pointsDaily, setPointsDaily] = useState<any>(null);
+  const [pointsDailyLoading, setPointsDailyLoading] = useState<boolean>(false);
+  const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
+  const pointsChartRef = useRef<HTMLDivElement | null>(null);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
 
   // Synchronization refs to avoid stale closures in background polling loops
@@ -2275,6 +2280,69 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [selectedAccount?.id, statsRefreshToken]);
 
+  // Автосброс «+X points за сегодня» в полночь (и подхват изменений без перезагрузки).
+  useEffect(() => {
+    const accountId = selectedAccount?.id;
+    if (!accountId) return;
+
+    let cancelled = false;
+    const refreshToday = async () => {
+      try {
+        const res = await fetch(`/api/stats/today?accountId=${encodeURIComponent(accountId)}`);
+        const data = await res.json();
+        if (cancelled || !data.success || typeof data.today !== "number") return;
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === accountId ? { ...acc, pointsToday: Math.max(0, Number(data.today) || 0) } : acc,
+          ),
+        );
+      } catch {
+        // сервер недоступен — обновимся на следующем тике
+      }
+    };
+
+    const timer = setInterval(refreshToday, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedAccount?.id]);
+
+  // Ежедневная статистика поинтов (открывается по клику на «+X points за сегодня»).
+  useEffect(() => {
+    if (!showPointsStats) return;
+    const accountId = selectedAccount?.id;
+    if (!accountId) return;
+
+    let cancelled = false;
+    setPointsDailyLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/stats/daily?accountId=${encodeURIComponent(accountId)}&days=30`);
+        const data = await res.json();
+        if (cancelled || !data.success) return;
+        setPointsDaily(data);
+        const days = Array.isArray(data.days) ? data.days : [];
+        setPointsDailyDay(days.length ? days[days.length - 1].date : null);
+      } catch {
+        if (!cancelled) setPointsDaily(null);
+      } finally {
+        if (!cancelled) setPointsDailyLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showPointsStats, selectedAccount?.id]);
+
+  // Прокручиваем график к свежим дням после отрисовки.
+  useEffect(() => {
+    if (!showPointsStats || !pointsDaily) return;
+    const el = pointsChartRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [showPointsStats, pointsDaily]);
+
   // Ручная правка баланса/статуса отключена, но актуальный стрик можно задать.
   const handleSaveStreamerEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2602,10 +2670,16 @@ export const WebPanelSimulator: React.FC = () => {
                   <div className="text-2xl font-black font-mono text-amber-400 pt-1">
                     {selectedAccount.totalPoints.toLocaleString()} points
                   </div>
-                  <span className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPointsStats(true)}
+                    className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium pt-0.5 w-fit cursor-pointer transition underline decoration-dotted decoration-emerald-500/50 underline-offset-2"
+                    title="Статистика полученных и проигранных поинтов по дням"
+                  >
                     <ArrowUpRight className="w-3.5 h-3.5" />
                     +{selectedAccount.pointsToday.toLocaleString()} points за сегодня
-                  </span>
+                    <ChevronDown className="w-3 h-3 text-slate-500" />
+                  </button>
                 </div>
 
                 {/* CARD 2: FARM CHANNELS STATUS */}
@@ -6096,6 +6170,138 @@ export const WebPanelSimulator: React.FC = () => {
       )}
 
       {/* Streamer Manual Points & Status Edit Modal */}
+      {showPointsStats && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setShowPointsStats(false)}
+        >
+          <div
+            className="bg-slate-900 border border-purple-900/60 rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-4 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center border-b border-slate-800 pb-3 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <Coins className="w-4 h-4 text-amber-400" />
+                <span>Статистика поинтов по дням</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPointsStats(false)}
+                className="text-slate-400 hover:text-white font-bold text-lg leading-none px-1 cursor-pointer"
+                aria-label="Закрыть"
+              >
+                ✕
+              </button>
+            </div>
+
+            {pointsDailyLoading && !pointsDaily ? (
+              <div className="py-10 text-center text-xs text-slate-400 font-mono">Загрузка статистики…</div>
+            ) : !pointsDaily ? (
+              <div className="py-10 text-center text-xs text-rose-300 font-mono">Не удалось загрузить статистику</div>
+            ) : (
+              (() => {
+                const days = (pointsDaily.days ?? []) as Array<{ date: string; earned: number; lost: number }>;
+                const maxVal = Math.max(1, ...days.map((d) => Math.max(d.earned, d.lost)));
+                const selected = days.find((d) => d.date === pointsDailyDay) ?? days[days.length - 1];
+                const net30 = Number(pointsDaily.totalEarned ?? 0) - Number(pointsDaily.totalLost ?? 0);
+                const selectedNet = selected ? selected.earned - selected.lost : 0;
+                const fmtDate = (date: string) => date.split("-").reverse().join(".");
+
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="bg-slate-950 border border-emerald-900/50 rounded-xl p-2.5">
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Получено (30 дн.)</div>
+                        <div className="text-sm sm:text-lg font-black font-mono text-emerald-400">
+                          +{Number(pointsDaily.totalEarned ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="bg-slate-950 border border-rose-900/50 rounded-xl p-2.5">
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Проиграно (30 дн.)</div>
+                        <div className="text-sm sm:text-lg font-black font-mono text-rose-400">
+                          -{Number(pointsDaily.totalLost ?? 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Чистыми (30 дн.)</div>
+                        <div className={`text-sm sm:text-lg font-black font-mono ${net30 >= 0 ? "text-amber-300" : "text-rose-300"}`}>
+                          {net30 >= 0 ? "+" : ""}{net30.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                      <div className="flex items-center gap-3">
+                        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> Получено</span>
+                        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> Проиграно (ставки)</span>
+                      </div>
+                      <span>
+                        Всего проиграно: <strong className="text-rose-400">-{Number(pointsDaily.allTimeLost ?? 0).toLocaleString()}</strong>
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2 sm:p-3">
+                      <div ref={pointsChartRef} className="overflow-x-auto no-scrollbar pb-1">
+                        <div className="flex items-end gap-1 min-w-max px-1">
+                          {days.map((day) => {
+                            const active = selected?.date === day.date;
+                            const earnedH = day.earned > 0 ? Math.max(3, Math.round((day.earned / maxVal) * 112)) : 0;
+                            const lostH = day.lost > 0 ? Math.max(3, Math.round((day.lost / maxVal) * 112)) : 0;
+                            return (
+                              <button
+                                key={day.date}
+                                type="button"
+                                onClick={() => setPointsDailyDay(day.date)}
+                                className={`flex flex-col items-center gap-1 px-1 pt-1 rounded-lg cursor-pointer transition ${
+                                  active ? "bg-slate-800/80 ring-1 ring-purple-500/50" : "hover:bg-slate-800/40"
+                                }`}
+                                title={`${fmtDate(day.date)}: +${day.earned.toLocaleString()} / -${day.lost.toLocaleString()}`}
+                              >
+                                <div className="h-[116px] flex items-end gap-0.5">
+                                  {day.earned > 0 && (
+                                    <div
+                                      style={{ height: `${earnedH}px` }}
+                                      className="w-2.5 sm:w-3 rounded-t bg-emerald-500"
+                                    />
+                                  )}
+                                  {day.lost > 0 && (
+                                    <div
+                                      style={{ height: `${lostH}px` }}
+                                      className="w-2.5 sm:w-3 rounded-t bg-rose-500"
+                                    />
+                                  )}
+                                  {day.earned <= 0 && day.lost <= 0 && (
+                                    <div className="w-2.5 sm:w-3 h-[2px] rounded bg-slate-700" />
+                                  )}
+                                </div>
+                                <span className={`text-[8px] sm:text-[9px] font-mono leading-none ${active ? "text-purple-300 font-bold" : "text-slate-500"}`}>
+                                  {day.date.slice(8, 10)}.{day.date.slice(5, 7)}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {selected && (
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] sm:text-xs font-mono">
+                        <span className="text-white font-bold">{fmtDate(selected.date)}</span>
+                        <span className="text-emerald-400">Получено: +{selected.earned.toLocaleString()}</span>
+                        <span className="text-rose-400">Проиграно: -{selected.lost.toLocaleString()}</span>
+                        <span className={selectedNet >= 0 ? "text-amber-300" : "text-rose-300"}>
+                          Итого: {selectedNet >= 0 ? "+" : ""}{selectedNet.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()
+            )}
+          </div>
+        </div>
+      )}
+
       {editingStreamer && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-slate-900 border border-purple-900/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">

@@ -1041,6 +1041,34 @@ app.get('/api/watch/status', (req: Request, res: Response) => {
   res.json({ success: true, ...status });
 });
 
+/** Лёгкий эндпоинт для сброса «за сегодня» в полночь без перезагрузки панели. */
+app.get('/api/stats/today', async (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  await pointsStats.load();
+  res.json({ success: true, today: pointsStats.today(accountId).total });
+});
+
+/** Ежедневная статистика: получено за дни + проиграно на ставках. */
+app.get('/api/stats/daily', async (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  await pointsStats.load();
+  await bets.load();
+  const daysParam = Number(req.query.days ?? 30);
+  const days = Number.isFinite(daysParam) ? Math.min(90, Math.max(7, Math.floor(daysParam))) : 30;
+  res.json({
+    success: true,
+    ...pointsStats.dailyReport(accountId, bets.lostBets(accountId), days),
+  });
+});
+
 /** Отдельный эндпоинт для «Общей статистики очков» в панели. */
 app.get('/api/stats/points', async (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : '';

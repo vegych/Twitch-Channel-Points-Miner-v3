@@ -202,6 +202,13 @@ export class BetStore {
     return null;
   }
 
+  /** Проигранные ставки для дневной статистики: сколько и когда проиграно. */
+  lostBets(accountId?: string): Array<{ points: number; at: string }> {
+    return this.bets
+      .filter((bet) => bet.status === 'lost' && (!accountId || bet.accountId === accountId))
+      .map((bet) => ({ points: bet.points, at: bet.resolvedAt ?? bet.placedAt }));
+  }
+
   /** Есть ли уже ставка на этот предикшн (защита от дублей после рестарта). */
   hasEvent(accountId: string, eventId: string): boolean {
     return this.bets.some((bet) => bet.accountId === accountId && bet.eventId === eventId);
