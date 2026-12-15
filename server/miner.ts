@@ -1323,6 +1323,11 @@ export class AccountRuntime {
             probability: finalAdvice.probability,
             model: finalAdvice.model,
           };
+          log('info', `🤖 ИИ уверен (${finalAdvice.confidence}% ≥ ${threshold}%) · «${event.title}» — ${finalAdvice.reason}. Ставим по ИИ.`, {
+            category: 'BET',
+            accountId: this.account.id,
+            channelLogin,
+          });
         } else {
           // ИИ не уверен или просит SKIP — не пропускаем предикшн,
           // а отдаём выбор обычной стратегии (она уже посчитана выше).

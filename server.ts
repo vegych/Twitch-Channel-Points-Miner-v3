@@ -167,6 +167,10 @@ const telegramBot = new TelegramBot({
     if (!type) return Boolean(event?.updateAvailable);
 
     if (!Array.isArray(events) || events.length === 0) return true;
+    // Совместимость с ранним id события рассуждений ИИ.
+    if (type === 'AI_REASONING' && events.includes('AI_UNSURE') && !events.includes('AI_REASONING')) {
+      return true;
+    }
     return events.includes(type);
   },
 });

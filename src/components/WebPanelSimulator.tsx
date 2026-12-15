@@ -347,11 +347,11 @@ export const TELEGRAM_EVENTS_LIST = [
     badgeColor: "bg-amber-500/20 text-amber-300 border-amber-500/30",
   },
   {
-    id: "AI_UNSURE",
-    code: "Events.AI_UNSURE",
-    name: "ИИ не уверен — ставка по стратегии (AI_UNSURE)",
+    id: "AI_REASONING",
+    code: "Events.AI_REASONING",
+    name: "Рассуждение ИИ: уверен или нет (AI_REASONING)",
     category: "🎲 Ставки и прогнозы",
-    description: "Уведомление, когда ИИ не набрал порог уверенности и решение принимает стратегия",
+    description: "Присылать в Telegram размышления ИИ по предикшену и его уверенность (уверен / не уверен)",
     badgeColor: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
   },
   {
