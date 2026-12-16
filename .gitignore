@@ -24,3 +24,17 @@ cookies/
 bun.lock
 
 .cache/
+
+streaks.json
+streams.json
+drops-state-*.json
+updates.json
+*.jks
+android/keystore.properties
+android/keystore/
+android/.gradle/
+android/app/build/
+android/build/
+__pycache__/
+*.pyc
+
