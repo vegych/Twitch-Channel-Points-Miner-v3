@@ -1042,6 +1042,16 @@ app.get('/api/watch/status', (req: Request, res: Response) => {
   res.json({ success: true, ...status });
 });
 
+/** Актуальный срез дропов аккаунта (для блока «Фарм дропов» и меню управления). */
+app.get('/api/drops/current', (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  res.json({ success: true, drops: miner.getDropsSnapshot(accountId) });
+});
+
 /** Список дропов, фарм которых отключён вручную. */
 app.get('/api/drops/disabled', (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : '';

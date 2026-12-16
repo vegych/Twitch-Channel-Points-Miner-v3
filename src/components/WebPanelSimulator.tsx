@@ -443,7 +443,9 @@ export interface MinerSettings {
   /** Часовой пояс для подсчёта «за сегодня» (IANA). */
   timezone?: string;
   /** Порядок обычного просмотра, когда стрики и дропсы уже отработаны. */
-  watchOrder?: "POINTS_DESC" | "POINTS_ASC" | "FOLLOWED_NEW" | "FOLLOWED_OLD" | "RANDOM";
+  watchOrder?: "POINTS_DESC" | "POINTS_ASC" | "FOLLOWED_NEW" | "FOLLOWED_OLD" | "RANDOM" | "CUSTOM";
+  /** Ручной порядок каналов (логины) для watchOrder=CUSTOM. */
+  watchOrderCustom?: string[];
   followersOrder: "ASC" | "DESC";
   claimDropsStartup: boolean;
   enableAnalytics: boolean;
@@ -2449,6 +2451,30 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [showPointsStats, selectedAccount?.id]);
 
+  // Актуальный срез дропов: подтягиваем сразу и периодически, не полагаясь только на WS.
+  useEffect(() => {
+    const accountId = selectedAccount?.id;
+    if (!accountId) return;
+    let cancelled = false;
+    const loadDrops = async () => {
+      try {
+        const res = await fetch(`/api/drops/current?accountId=${encodeURIComponent(accountId)}`);
+        const data = await res.json();
+        if (!cancelled && data.success && Array.isArray(data.drops)) {
+          setDropsByAccount((prev) => ({ ...prev, [accountId]: data.drops }));
+        }
+      } catch {
+        // некритично — WS или следующий опрос обновит
+      }
+    };
+    void loadDrops();
+    const timer = setInterval(loadDrops, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedAccount?.id]);
+
   // Список дропов, фарм которых отключён вручную (чтобы всегда можно было возобновить).
   useEffect(() => {
     const accountId = selectedAccount?.id;
@@ -3015,15 +3041,8 @@ export const WebPanelSimulator: React.FC = () => {
                 const accountDrops = dropsByAccount[selectedAccount.id] ?? [];
                 const activeDropList = accountDrops.filter((drop: any) => {
                   if (!drop || drop.isClaimed || drop.disabled) return false;
-                  if (!(Number(drop.requiredMinutes) > 0) || Number(drop.watchedMinutes) >= Number(drop.requiredMinutes)) {
-                    return false;
-                  }
-                  const logins = Array.isArray(drop.channelLogins) ? drop.channelLogins : [];
-                  return logins.some((login: string) =>
-                    selectedAccount.streamers.some(
-                      (s) => s.name.toLowerCase() === String(login).toLowerCase() && s.isOnline,
-                    ),
-                  );
+                  if (!(Number(drop.requiredMinutes) > 0)) return false;
+                  return Number(drop.watchedMinutes) < Number(drop.requiredMinutes);
                 });
                 if (activeDropList.length === 0) return null;
                 return (
@@ -4501,7 +4520,125 @@ export const WebPanelSimulator: React.FC = () => {
                       <option value="FOLLOWED_NEW">🆕 По дате отслеживания (сначала новые)</option>
                       <option value="FOLLOWED_OLD">📜 По дате отслеживания (сначала старые)</option>
                       <option value="RANDOM">🎲 Рандомный порядок</option>
+                      <option value="CUSTOM">📋 Свой порядок каналов</option>
                     </select>
+
+                    {minerSettings.watchOrder === "CUSTOM" && (() => {
+                      const customOrder = (minerSettings.watchOrderCustom ?? [])
+                        .map((v) => String(v ?? "").trim().toLowerCase())
+                        .filter(Boolean);
+                      const accountLogins = selectedAccount.streamers.map((s) => s.name.toLowerCase());
+                      const availableToAdd = [...selectedAccount.streamers]
+                        .filter((s) => !customOrder.includes(s.name.toLowerCase()))
+                        .sort((a, b) => a.name.localeCompare(b.name));
+                      const updateCustomOrder = (next: string[]) => {
+                        handleUpdateMinerSetting("watchOrderCustom", next);
+                      };
+                      return (
+                        <div className="space-y-3 pt-1">
+                          <p className="text-[11px] text-slate-400 leading-relaxed">
+                            Каналы берутся из списка аккаунта. Бот смотрит их в этом порядке; каналы,
+                            не добавленные в список, идут после списка по убыванию поинтов.
+                          </p>
+
+                          {customOrder.length === 0 ? (
+                            <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-500 font-mono text-center">
+                              Список пуст — добавьте каналы из аккаунта ниже
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {customOrder.map((login, idx) => {
+                                const streamer = selectedAccount.streamers.find(
+                                  (s) => s.name.toLowerCase() === login,
+                                );
+                                return (
+                                  <div
+                                    key={login}
+                                    className="flex items-center gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800"
+                                  >
+                                    <span className="w-6 text-center text-[10px] font-mono font-bold text-slate-500 shrink-0">
+                                      {idx + 1}
+                                    </span>
+                                    <span
+                                      className={`w-2 h-2 rounded-full shrink-0 ${
+                                        streamer?.isOnline ? "bg-emerald-400" : "bg-rose-500"
+                                      }`}
+                                    />
+                                    <span className="flex-1 min-w-0 truncate text-xs font-mono font-bold text-white">
+                                      {streamer?.name ?? login}
+                                      {!streamer && (
+                                        <span className="text-slate-500 font-normal"> (нет в аккаунте)</span>
+                                      )}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (idx <= 0) return;
+                                        const next = [...customOrder];
+                                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                        updateCustomOrder(next);
+                                      }}
+                                      disabled={idx === 0}
+                                      className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 border border-slate-700 cursor-pointer"
+                                      title="Выше"
+                                    >
+                                      <ChevronUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (idx >= customOrder.length - 1) return;
+                                        const next = [...customOrder];
+                                        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                        updateCustomOrder(next);
+                                      }}
+                                      disabled={idx === customOrder.length - 1}
+                                      className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 border border-slate-700 cursor-pointer"
+                                      title="Ниже"
+                                    >
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateCustomOrder(customOrder.filter((x) => x !== login))}
+                                      className="p-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/50 cursor-pointer"
+                                      title="Убрать из списка"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {availableToAdd.length > 0 ? (
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                const login = e.target.value;
+                                if (!login) return;
+                                updateCustomOrder([...customOrder, login]);
+                              }}
+                              className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-purple-300 font-mono text-xs font-bold focus:border-purple-500 focus:outline-none"
+                            >
+                              <option value="">➕ Добавить канал из аккаунта…</option>
+                              {availableToAdd.map((s) => (
+                                <option key={s.name} value={s.name.toLowerCase()}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            accountLogins.length > 0 && (
+                              <div className="text-[10px] text-slate-500 font-mono">
+                                Все каналы аккаунта уже добавлены в список
+                              </div>
+                            )
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* BLOCK 1.6: TIMEZONE FOR "TODAY" */}

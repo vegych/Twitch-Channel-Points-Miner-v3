@@ -77,8 +77,10 @@ export function defaultConfig(): PanelConfig {
       watchHoldSeconds: 360,
       /** Если дропу осталось ≤ N минут — отдаём ему слот вне очереди. */
       dropsPreemptMinutes: 15,
-      /** Порядок обычного просмотра: POINTS_DESC | POINTS_ASC | FOLLOWED_NEW | FOLLOWED_OLD | RANDOM. */
+      /** Порядок обычного просмотра: POINTS_DESC | POINTS_ASC | FOLLOWED_NEW | FOLLOWED_OLD | RANDOM | CUSTOM. */
       watchOrder: 'POINTS_DESC',
+      /** Ручной порядок каналов для watchOrder=CUSTOM (логины в нужной последовательности). */
+      watchOrderCustom: [],
       /** Язык интерфейса, бота и уведомлений: ru | en | es | de | zh | fr. */
       language: 'ru',
       /** Часовой пояс для счётчика «за сегодня» и границ дня. */

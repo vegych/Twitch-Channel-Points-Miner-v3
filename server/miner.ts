@@ -610,6 +610,27 @@ export class AccountRuntime {
           [items[i], items[j]] = [items[j], items[i]];
         }
         break;
+      case 'CUSTOM': {
+        const raw = this.config.minerSettings?.watchOrderCustom;
+        const order = new Map<string, number>();
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            const key = String(item ?? '').trim().toLowerCase();
+            if (key && !order.has(key)) order.set(key, order.size);
+          }
+        }
+        // Каналы из списка идут строго в заданном порядке, остальные — после них
+        // по убыванию поинтов.
+        items.sort((a, b) => {
+          const ai = order.get(a.login.toLowerCase());
+          const bi = order.get(b.login.toLowerCase());
+          if (ai !== undefined && bi !== undefined) return ai - bi;
+          if (ai !== undefined) return -1;
+          if (bi !== undefined) return 1;
+          return b.points - a.points;
+        });
+        break;
+      }
       case 'POINTS_DESC':
       default:
         items.sort((a, b) => b.points - a.points);
@@ -1811,6 +1832,11 @@ export class MinerManager {
     return [...this.runtimes.values()]
       .map((runtime) => runtime.dropsSnapshot())
       .filter((snapshot) => snapshot.drops.length > 0);
+  }
+
+  /** Текущий срез дропов аккаунта для HTTP-запроса панели. */
+  getDropsSnapshot(accountId: string): ReturnType<DropsTracker['snapshot']> {
+    return this.runtimes.get(accountId)?.dropsSnapshot().drops ?? [];
   }
 
   /** Список отключённых вручную дропов у аккаунта. */
