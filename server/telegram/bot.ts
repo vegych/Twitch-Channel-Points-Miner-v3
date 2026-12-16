@@ -106,18 +106,24 @@ export class TelegramBot {
       // Команд в чате нет — очищаем старые, если они остались.
       await this.call('setMyCommands', { commands: [] });
 
-      if (this.options.miniAppUrl) {
-        await this.call('setChatMenuButton', {
-          menu_button: JSON.stringify({
+      const button = this.options.miniAppUrl
+        ? {
             type: 'web_app',
             text: t(lang, 'bot.menu'),
             web_app: { url: this.options.miniAppUrl },
-          }),
-        });
-      } else {
-        await this.call('setChatMenuButton', {
-          menu_button: JSON.stringify({ type: 'default' }),
-        });
+          }
+        : { type: 'default' };
+      const menuButton = JSON.stringify(button);
+
+      await this.call('setChatMenuButton', { menu_button: menuButton });
+
+      // У личного чата может быть свой menu button (например, старый «default»),
+      // который перекрывает глобальный — обновляем и его.
+      if (this.options.chatId) {
+        const chatId = /^-?\d+$/.test(this.options.chatId)
+          ? Number(this.options.chatId)
+          : this.options.chatId;
+        await this.call('setChatMenuButton', { chat_id: chatId, menu_button: menuButton });
       }
     } catch (err) {
       console.warn(`[telegram] setup: ${(err as Error).message}`);
