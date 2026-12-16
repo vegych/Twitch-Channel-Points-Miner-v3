@@ -94,6 +94,10 @@ interface StreamerItem {
   };
   status: "mining" | "idle" | "paused";
   winRate: number;
+  /** Завершённые ставки по каналу (победы/поражения) для винрейта. */
+  winRateSettled?: number;
+  winRateWon?: number;
+  winRateLost?: number;
   historyPoints: HistoryPoint[];
   /** Дневная история начислений (включая старый TCPM). */
   dailyHistory?: DailyEarned[];
@@ -826,9 +830,11 @@ export const WebPanelSimulator: React.FC = () => {
         aboveThreshold: isAboveThreshold,
         verdict: "Outcome 1: PINK (Победа streamer_a в 1 раунде)",
         actionTaken,
-        promptSnippet: `[STREAMER: streamer_a] [GAME: CS2] [ODDS: 1.82 vs 2.15] [CHAT: 84% Hype Pink] [WINRATE: ${
-          selectedAccount.streamers[0]?.winRate || 84
-        }%]`,
+        promptSnippet: `[STREAMER: streamer_a] [GAME: CS2] [ODDS: 1.82 vs 2.15] [CHAT: 84% Hype Pink] [BET WINRATE: ${
+          selectedAccount.streamers[0]?.winRateSettled
+            ? `${selectedAccount.streamers[0]?.winRate}%`
+            : "н/д"
+        }]`,
       });
       setIsTestingAi(false);
     }, 700);
@@ -2230,6 +2236,8 @@ export const WebPanelSimulator: React.FC = () => {
             setDropsByAccount((prev) => ({ ...prev, [payload.accountId]: payload.drops }));
           }
         }
+        // Ставка поставлена/завершена — пересчитываем винрейт ставок.
+        if (payload?.type === "bet") setStatsRefreshToken((v) => v + 1);
         if (payload?.type === "status") applyStatus(payload);
 
         // Мгновенное обновление стрика (получен WATCH_STREAK / сброс / ручная установка).
@@ -2317,15 +2325,27 @@ export const WebPanelSimulator: React.FC = () => {
             const byChannel = (data.byChannel ?? {}) as Record<string, number>;
             const streaks = (data.streaks ?? {}) as Record<string, { today: boolean; count: number }>;
             const dailyByChannel = (data.channelDaily ?? {}) as Record<string, DailyEarned[]>;
-            const streamers = acc.streamers.map((s) => ({
-              ...s,
-              pointsToday: Math.max(0, Number(byChannel[s.name.toLowerCase()] ?? 0)),
-              streakToday: Boolean(streaks[s.name.toLowerCase()]?.today),
-              streakDays: Number(streaks[s.name.toLowerCase()]?.count ?? 0),
-              dailyHistory: Array.isArray(dailyByChannel[s.name.toLowerCase()])
-                ? dailyByChannel[s.name.toLowerCase()]
-                : s.dailyHistory,
-            }));
+            const betWinRates = (data.betWinRates ?? {}) as Record<
+              string,
+              { won: number; lost: number; settled: number; pending: number; winRate: number }
+            >;
+            const streamers = acc.streamers.map((s) => {
+              const key = s.name.toLowerCase();
+              const wr = betWinRates[key];
+              return {
+                ...s,
+                pointsToday: Math.max(0, Number(byChannel[key] ?? 0)),
+                streakToday: Boolean(streaks[key]?.today),
+                streakDays: Number(streaks[key]?.count ?? 0),
+                winRate: Number(wr?.winRate ?? 0),
+                winRateSettled: Number(wr?.settled ?? 0),
+                winRateWon: Number(wr?.won ?? 0),
+                winRateLost: Number(wr?.lost ?? 0),
+                dailyHistory: Array.isArray(dailyByChannel[key])
+                  ? dailyByChannel[key]
+                  : s.dailyHistory,
+              };
+            });
 
             return {
               ...acc,
@@ -3466,7 +3486,15 @@ export const WebPanelSimulator: React.FC = () => {
                                       </span>
 
                                       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                                        <span className="text-emerald-400 font-bold">Винрейт: {s.winRate}%</span>
+                                        <span
+                                          className="text-emerald-400 font-bold"
+                                          title="Процент выигранных ставок (только завершённые: победы / поражения)"
+                                        >
+                                          Винрейт ставок:{" "}
+                                          {s.winRateSettled
+                                            ? `${s.winRate}% (${s.winRateWon ?? 0}W/${s.winRateLost ?? 0}L)`
+                                            : "—"}
+                                        </span>
                                         <span className="text-amber-400 font-bold">Баланс: {s.points.toLocaleString()} pts</span>
                                       </div>
                                     </div>
@@ -5418,10 +5446,10 @@ export const WebPanelSimulator: React.FC = () => {
                             />
                             <div>
                               <span className="font-bold text-white block">
-                                📊 Учитывать винрейт стримера
+                                📊 Учитывать винрейт ставок по каналу
                               </span>
                               <span className="text-[10px] text-slate-400">
-                                Использовать исторический процент побед в текущей игре (CS2/Dota 2/HS)
+                                Передавать ИИ процент выигранных ставок по этому каналу (победы / поражения)
                               </span>
                             </div>
                           </label>

@@ -202,6 +202,49 @@ export class BetStore {
     return null;
   }
 
+  /** Процент выигранных ставок по каналам (только завершённые won/lost). */
+  channelWinRates(accountId?: string): Record<
+    string,
+    { won: number; lost: number; settled: number; pending: number; winRate: number }
+  > {
+    const out: Record<
+      string,
+      { won: number; lost: number; settled: number; pending: number; winRate: number }
+    > = {};
+
+    for (const bet of this.bets) {
+      if (accountId && bet.accountId !== accountId) continue;
+      const key = String(bet.channelLogin ?? '').toLowerCase();
+      if (!key) continue;
+      const entry = (out[key] ??= { won: 0, lost: 0, settled: 0, pending: 0, winRate: 0 });
+      if (bet.status === 'won') {
+        entry.won += 1;
+        entry.settled += 1;
+      } else if (bet.status === 'lost') {
+        entry.lost += 1;
+        entry.settled += 1;
+      } else if (bet.status === 'pending') {
+        entry.pending += 1;
+      }
+    }
+
+    for (const entry of Object.values(out)) {
+      entry.winRate =
+        entry.settled > 0 ? Number(((entry.won / entry.settled) * 100).toFixed(1)) : 0;
+    }
+    return out;
+  }
+
+  /** Винрейт ставок по конкретному каналу (null — завершённых ставок ещё нет). */
+  channelWinRate(
+    accountId: string,
+    login: string,
+  ): { won: number; lost: number; settled: number; winRate: number } | null {
+    const entry = this.channelWinRates(accountId)[String(login ?? '').toLowerCase()];
+    if (!entry || entry.settled <= 0) return null;
+    return { won: entry.won, lost: entry.lost, settled: entry.settled, winRate: entry.winRate };
+  }
+
   /** Проигранные ставки для дневной статистики: сколько и когда проиграно. */
   lostBets(accountId?: string): Array<{ points: number; at: string }> {
     return this.bets

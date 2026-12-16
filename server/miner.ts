@@ -1751,6 +1751,11 @@ export class AccountRuntime {
     previous: PredictionAdvice | null,
   ): Promise<PredictionAdvice | null> {
     const now = Date.now();
+    const aiSettings = ((this.account.betSettings ?? {}) as Record<string, any>).aiSettings ?? {};
+    const includeWinRate = aiSettings.includeStreamerWinrate !== false;
+    const betWinRate = includeWinRate
+      ? this.deps.bets.channelWinRate(this.account.id, channelLogin)
+      : null;
 
     return this.deps.advisor.advise(
       {
@@ -1758,6 +1763,9 @@ export class AccountRuntime {
         game,
         title: event.title,
         balance,
+        betWinRate: betWinRate
+          ? { winRate: betWinRate.winRate, won: betWinRate.won, lost: betWinRate.lost }
+          : null,
         outcomes: event.outcomes.map((outcome, index) => ({
           id: outcome.id,
           title: outcome.title,

@@ -26,6 +26,8 @@ export interface AdvisorContext {
   game: string | null;
   title: string;
   balance: number;
+  /** Реальный винрейт наших завершённых ставок по каналу (если уже есть). */
+  betWinRate?: { winRate: number; won: number; lost: number } | null;
   outcomes: AdvisorOutcome[];
   chat: string[];
   secondsLeft: number;
@@ -265,11 +267,15 @@ export function buildPrompt(context: AdvisorContext): string {
 Это повторный проход: посмотри, изменился ли чат и обстановка. Можешь подтвердить, сменить исход или уйти в SKIP.\n`
     : '';
 
+  const winRateLine = context.betWinRate
+    ? `\nВинрейт наших ставок на этом канале: ${context.betWinRate.winRate}% (${context.betWinRate.won} побед / ${context.betWinRate.lost} поражений)`
+    : '';
+
   return `Стример: ${context.channelLogin}
 Категория: ${context.game ?? 'неизвестна'}
 Вопрос предикшна: "${context.title}"
 Предикшн открыт ${elapsed} секунд назад, до закрытия окна ${Math.max(0, Math.round(context.secondsLeft))} сек
-Баланс зрителя: ${context.balance} баллов
+Баланс зрителя: ${context.balance} баллов${winRateLine}
 
 Исходы:
 ${outcomes}

@@ -1000,6 +1000,7 @@ function toLegacyAnalysis(advice: any, event: PredictionEvent, balance: number, 
 async function pointsSummaryWithStreaks(accountId: string) {
   await pointsStats.load();
   await streaks.load();
+  await bets.load();
   const summary = pointsStats.summary(accountId);
   const legacy = (summary.streaks ?? {}) as Record<string, { today?: boolean; days?: number }>;
   const current = streaks.snapshot(accountId);
@@ -1013,7 +1014,7 @@ async function pointsSummaryWithStreaks(accountId: string) {
     if (!merged[login]) merged[login] = { today: Boolean(state.today), count: 0 };
   }
 
-  return { ...summary, streaks: merged };
+  return { ...summary, streaks: merged, betWinRates: bets.channelWinRates(accountId) };
 }
 
 app.get('/api/stats', async (req: Request, res: Response) => {
