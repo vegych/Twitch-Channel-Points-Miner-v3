@@ -87,6 +87,9 @@ interface StreamerItem {
     earnedMinutes: number;
     isCompleted: boolean;
     progressPercent: number;
+    campaignId?: string;
+    dropId?: string;
+    disabled?: boolean;
   };
   status: "mining" | "idle" | "paused";
   winRate: number;
@@ -723,6 +726,10 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDailyLoading, setPointsDailyLoading] = useState<boolean>(false);
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
+  const [disabledDropsList, setDisabledDropsList] = useState<
+    Array<{ campaignId: string; dropId: string; name: string; campaignName: string }>
+  >([]);
+  const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
   /** Время последнего живого обновления поинтов по WebSocket — защита от гонки с опросом. */
   const lastPointsWsAtRef = useRef<number>(0);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
@@ -2136,6 +2143,9 @@ export const WebPanelSimulator: React.FC = () => {
                   earnedMinutes: Number(drop.watchedMinutes ?? 0),
                   isCompleted: Number(drop.percent ?? 0) >= 100,
                   progressPercent: Number(drop.percent ?? 0),
+                  campaignId: String(drop.campaignId ?? ""),
+                  dropId: String(drop.dropId ?? ""),
+                  disabled: Boolean(drop.disabled),
                 },
               };
             }),
@@ -2403,12 +2413,120 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [showPointsStats, selectedAccount?.id]);
 
+  // Список дропов, фарм которых отключён вручную (чтобы всегда можно было возобновить).
+  useEffect(() => {
+    const accountId = selectedAccount?.id;
+    if (!accountId) {
+      setDisabledDropsList([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/drops/disabled?accountId=${encodeURIComponent(accountId)}`);
+        const data = await res.json();
+        if (!cancelled && data.success && Array.isArray(data.drops)) {
+          setDisabledDropsList(data.drops);
+        }
+      } catch {
+        // некритично — список обновится при следующем действии
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAccount?.id, disabledDropsRefreshToken]);
+
   // Прокручиваем график к свежим дням после отрисовки.
   useEffect(() => {
     if (!showPointsStats || !pointsDaily) return;
     const el = pointsChartRef.current;
     if (el) el.scrollLeft = el.scrollWidth;
   }, [showPointsStats, pointsDaily]);
+
+  // Отключить/возобновить фарм конкретного дропа (не всей кампании/игры).
+  const handleToggleDropDisabled = async (campaignId: string, dropId: string, disabled: boolean) => {
+    if (!selectedAccount?.id || !campaignId || !dropId) return;
+    const accountId = selectedAccount.id;
+    const previousMatches: Array<{ login: string; disabled: boolean }> = [];
+    for (const streamer of selectedAccount.streamers) {
+      if (
+        streamer.dropDetails?.campaignId === campaignId &&
+        streamer.dropDetails?.dropId === dropId
+      ) {
+        previousMatches.push({ login: streamer.name, disabled: Boolean(streamer.dropDetails.disabled) });
+      }
+    }
+    const applyDisabled = (value: boolean) => {
+      setAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === accountId
+            ? {
+                ...acc,
+                streamers: acc.streamers.map((s) =>
+                  s.dropDetails?.campaignId === campaignId && s.dropDetails?.dropId === dropId
+                    ? { ...s, dropDetails: { ...s.dropDetails!, disabled: value } }
+                    : s,
+                ),
+              }
+            : acc,
+        ),
+      );
+    };
+
+    applyDisabled(disabled);
+    try {
+      const res = await fetch("/api/drops/disable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId, campaignId, dropId, disabled }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      const dropName = previousMatches[0]?.login
+        ? (selectedAccount.streamers.find((s) => s.name === previousMatches[0].login)?.dropDetails?.rewardName ?? "")
+        : "";
+      setDisabledDropsRefreshToken((v) => v + 1);
+      setFarmingLogsHistory((prev) => [
+        {
+          id: `log-drop-toggle-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+          category: "DROP",
+          text: `🎁 Дроп${dropName ? ` «${dropName}»` : ""} — фарм ${disabled ? "отключён" : "возобновлён"}`,
+          colorClass: disabled ? "text-amber-300 font-bold" : "text-emerald-300 font-bold",
+        },
+        ...prev,
+      ]);
+    } catch (err: any) {
+      // Откатываем, если сервер не сохранил.
+      for (const item of previousMatches) {
+        setAccounts((prev) =>
+          prev.map((acc) =>
+            acc.id === accountId
+              ? {
+                  ...acc,
+                  streamers: acc.streamers.map((s) =>
+                    s.name === item.login
+                      ? { ...s, dropDetails: { ...s.dropDetails!, disabled: item.disabled } }
+                      : s,
+                  ),
+                }
+              : acc,
+          ),
+        );
+      }
+      setFarmingLogsHistory((prev) => [
+        {
+          id: `log-drop-toggle-err-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+          category: "DROP",
+          text: `⛔ Не удалось изменить фарм дропа: ${err?.message || err}`,
+          colorClass: "text-rose-400 font-bold",
+        },
+        ...prev,
+      ]);
+    }
+  };
 
   // Ручная правка баланса/статуса отключена, но актуальный стрик можно задать.
   const handleSaveStreamerEdit = async (e: React.FormEvent) => {
@@ -3433,7 +3551,7 @@ export const WebPanelSimulator: React.FC = () => {
 
                                     {/* TWITCH DROPS DETAILS CARD FOR STREAMER STATISTICS VIEW */}
                                     {(() => {
-                                      const dInfo = s.dropDetails || getDropDetails(s.game, s.name);
+                                      const dInfo = (s.dropDetails || getDropDetails(s.game, s.name)) as NonNullable<typeof s.dropDetails>;
                                       return (
                                         <div className="bg-slate-950/80 rounded-xl p-3.5 border border-sky-900/50 space-y-2.5 mt-3">
                                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2">
@@ -3449,8 +3567,38 @@ export const WebPanelSimulator: React.FC = () => {
                                               </div>
                                             </div>
 
-                                            <div className="flex items-center gap-2">
-                                              {dInfo.isCompleted ? (
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              {dInfo.campaignId && dInfo.dropId && !dInfo.isCompleted && (
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    void handleToggleDropDisabled(
+                                                      dInfo.campaignId!,
+                                                      dInfo.dropId!,
+                                                      !dInfo.disabled,
+                                                    );
+                                                  }}
+                                                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] cursor-pointer transition border ${
+                                                    dInfo.disabled
+                                                      ? "bg-emerald-950/70 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70"
+                                                      : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-rose-950/60 hover:text-rose-200 hover:border-rose-800"
+                                                  }`}
+                                                  title={
+                                                    dInfo.disabled
+                                                      ? "Снова начать фармить этот дроп"
+                                                      : "Бот перестанет фармить и забирать именно этот дроп"
+                                                  }
+                                                >
+                                                  {dInfo.disabled ? "▶ Возобновить фарм" : "🚫 Не фармить"}
+                                                </button>
+                                              )}
+                                              {dInfo.disabled ? (
+                                                <span className="px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-800/70 text-amber-300 font-bold text-[11px] flex items-center gap-1.5 shadow">
+                                                  <Ban className="w-3.5 h-3.5 text-amber-400" />
+                                                  <span>Фарм отключён</span>
+                                                </span>
+                                              ) : dInfo.isCompleted ? (
                                                 <span className="px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-800/80 text-emerald-300 font-bold text-[11px] flex items-center gap-1.5 shadow">
                                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                                                   <span>Награда получена (100%)</span>
@@ -3476,18 +3624,24 @@ export const WebPanelSimulator: React.FC = () => {
                                               <div
                                                 style={{ width: `${dInfo.progressPercent}%` }}
                                                 className={`h-full rounded-full transition-all duration-500 ${
-                                                  dInfo.isCompleted
-                                                    ? "bg-gradient-to-r from-emerald-500 to-teal-400"
-                                                    : "bg-gradient-to-r from-sky-500 to-purple-500"
+                                                  dInfo.disabled
+                                                    ? "bg-slate-600"
+                                                    : dInfo.isCompleted
+                                                      ? "bg-gradient-to-r from-emerald-500 to-teal-400"
+                                                      : "bg-gradient-to-r from-sky-500 to-purple-500"
                                                 }`}
                                               />
                                             </div>
                                           </div>
 
                                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] font-mono text-slate-400">
-                                            <div className="flex items-center gap-1.5 text-emerald-400">
-                                              <Sparkles className="w-3 h-3 text-emerald-400 shrink-0" />
-                                              <span>Авто-клейм включен: скрипт заберет Drop сразу при достижении 100%</span>
+                                            <div className={`flex items-center gap-1.5 ${dInfo.disabled ? "text-amber-300" : "text-emerald-400"}`}>
+                                              <Sparkles className="w-3 h-3 shrink-0" />
+                                              <span>
+                                                {dInfo.disabled
+                                                  ? "Фарм этого дропа отключён: бот не смотрит канал ради него и не забирает награду. Можно включить обратно."
+                                                  : "Авто-клейм включен: скрипт заберет Drop сразу при достижении 100%"}
+                                              </span>
                                             </div>
                                             {dInfo.isCompleted && (
                                               <button
@@ -3516,6 +3670,39 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
                 )}
               </div>
+
+              {/* Отключённые вручную дропы: всегда можно возобновить фарм */}
+              {disabledDropsList.length > 0 && (
+                <div className="rounded-xl bg-slate-900 border border-amber-900/50 p-3 sm:p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                    <Ban className="w-4 h-4 text-amber-400" />
+                    <span>Отключённые дропы ({disabledDropsList.length}) — бот их не фармит и не забирает</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {disabledDropsList.map((item) => (
+                      <div
+                        key={`${item.campaignId}:${item.dropId}`}
+                        className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] max-w-full"
+                      >
+                        <span className="text-slate-300 min-w-0 truncate">
+                          <strong className="text-white">{item.name}</strong>
+                          {item.campaignName && item.campaignName !== item.name && (
+                            <span className="text-slate-500"> · {item.campaignName}</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleDropDisabled(item.campaignId, item.dropId, false)}
+                          className="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/70 font-bold cursor-pointer whitespace-nowrap transition"
+                          title="Снова начать фармить этот дроп"
+                        >
+                          ▶ Возобновить
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Real-time TCPM Interactive Log Stream Viewer */}
               <div className="rounded-xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">

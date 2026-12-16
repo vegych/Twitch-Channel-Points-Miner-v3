@@ -1041,6 +1041,36 @@ app.get('/api/watch/status', (req: Request, res: Response) => {
   res.json({ success: true, ...status });
 });
 
+/** Список дропов, фарм которых отключён вручную. */
+app.get('/api/drops/disabled', (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  res.json({ success: true, drops: miner.getDisabledDrops(accountId) });
+});
+
+/** Включить/выключить фарм конкретного дропа (индивидуально, не всей кампании/игры). */
+app.post('/api/drops/disable', async (req: Request, res: Response) => {
+  const { accountId, campaignId, dropId, disabled } = req.body ?? {};
+  if (!accountId || !campaignId || !dropId) {
+    fail(res, 400, 'Нужны accountId, campaignId и dropId');
+    return;
+  }
+  try {
+    const result = await miner.setDropDisabled(
+      String(accountId),
+      String(campaignId),
+      String(dropId),
+      Boolean(disabled),
+    );
+    res.json({ success: true, ...result });
+  } catch (err) {
+    fail(res, 500, errorMessage(err));
+  }
+});
+
 /** Лёгкий эндпоинт для сброса «за сегодня» в полночь без перезагрузки панели. */
 app.get('/api/stats/today', async (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : '';

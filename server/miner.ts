@@ -663,6 +663,29 @@ export class AccountRuntime {
     });
   }
 
+  /** Включить/выключить фарм конкретного дропа; сразу пересобираем слоты просмотра. */
+  async setDropDisabled(
+    campaignId: string,
+    dropId: string,
+    disabled: boolean,
+  ): Promise<{ changed: boolean; name: string }> {
+    const result = await this.drops.setDropDisabled(campaignId, dropId, disabled);
+    if (result.changed) {
+      this.targetsUntil = 0;
+      log(
+        'info',
+        `🎁 Дроп «${result.name}» — фарм ${disabled ? 'отключён' : 'возобновлён'}`,
+        { category: 'DROP', accountId: this.account.id, streamer: result.name },
+      );
+    }
+    return result;
+  }
+
+  /** Список отключённых вручную дропов аккаунта. */
+  getDisabledDrops(): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
+    return this.drops.disabledList();
+  }
+
   update(account: AccountRecord, config: PanelConfig): void {
     this.account = account;
     this.config = config;
@@ -1750,6 +1773,24 @@ export class MinerManager {
   isStreakAwarded(accountId: string, login: string): boolean {
     const runtime = this.runtimes.get(accountId);
     return runtime ? runtime.isStreakAwarded(login) : false;
+  }
+
+  /** Список отключённых вручную дропов у аккаунта. */
+  getDisabledDrops(accountId: string): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
+    const runtime = this.runtimes.get(accountId);
+    return runtime ? runtime.getDisabledDrops() : [];
+  }
+
+  /** Включить/выключить фарм конкретного дропа у аккаунта. */
+  async setDropDisabled(
+    accountId: string,
+    campaignId: string,
+    dropId: string,
+    disabled: boolean,
+  ): Promise<{ changed: boolean; name: string }> {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime) throw new Error('Аккаунт не запущен');
+    return runtime.setDropDisabled(campaignId, dropId, disabled);
   }
 
   /**

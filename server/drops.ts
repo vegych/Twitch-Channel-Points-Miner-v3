@@ -36,6 +36,8 @@ export interface DropProgress {
   gameName: string | null;
   /** Twitch-side награда (бейдж/эмодзи) — не требует привязки игрового аккаунта. */
   twitchReward: boolean;
+  /** Фарм этого дропа отключён вручную (индивидуально для дропа, не кампании/игры). */
+  disabled: boolean;
 }
 
 export interface DropsTrackerOptions {
@@ -66,6 +68,10 @@ export class DropsTracker {
   private saveTimer: NodeJS.Timeout | null = null;
   /** Уже отправленные предупреждения о скором конце кампании: campaignId → endAt. */
   private endingNotified = new Map<string, string>();
+  /** Отключённые вручную дропы: ключи campaignId:dropId. */
+  private disabledDrops = new Set<string>();
+  /** Есть ли в кампании незавершённые включённые дропы (для watchPlan). */
+  private campaignWatchable = new Map<string, boolean>();
 
   constructor(private options: DropsTrackerOptions) {
     this.loadState();
@@ -86,6 +92,7 @@ export class DropsTracker {
         claims?: Record<string, ClaimState>;
         percents?: Record<string, number>;
         ending?: Record<string, string>;
+        disabled?: string[];
       };
       for (const [key, value] of Object.entries(raw.claims ?? {})) {
         if (value === 'success' || value === 'not-connected' || value === 'failed') {
@@ -98,6 +105,9 @@ export class DropsTracker {
       }
       for (const [key, value] of Object.entries(raw.ending ?? {})) {
         if (typeof value === 'string') this.endingNotified.set(key, value);
+      }
+      for (const key of Array.isArray(raw.disabled) ? raw.disabled : []) {
+        if (typeof key === 'string' && key) this.disabledDrops.add(key);
       }
     } catch {
       // файла ещё нет или он повреждён — начнём с чистого состояния
@@ -123,6 +133,7 @@ export class DropsTracker {
         claims: Object.fromEntries(this.claimLog),
         percents: Object.fromEntries(this.lastPercent),
         ending: Object.fromEntries(this.endingNotified),
+        disabled: [...this.disabledDrops],
       };
       await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
       await fs.rename(tmp, file);
@@ -153,6 +164,92 @@ export class DropsTracker {
     this.options = { ...this.options, autoClaim: enabled };
   }
 
+  private dropKey(campaignId: string, dropId: string): string {
+    return `${campaignId}:${dropId}`;
+  }
+
+  isDropDisabled(campaignId: string, dropId: string): boolean {
+    return this.disabledDrops.has(this.dropKey(campaignId, dropId));
+  }
+
+  /** Список отключённых вручную дропов (для кнопки «Возобновить» в панели). */
+  disabledList(): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
+    const out: Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> = [];
+    for (const key of this.disabledDrops) {
+      const sep = key.indexOf(':');
+      if (sep <= 0) continue;
+      const campaignId = key.slice(0, sep);
+      const dropId = key.slice(sep + 1);
+      const found = this.lastResult.find(
+        (drop) => drop.campaignId === campaignId && drop.dropId === dropId,
+      );
+      out.push({
+        campaignId,
+        dropId,
+        name: found?.name ?? dropId,
+        campaignName: found?.campaignName ?? campaignId,
+      });
+    }
+    return out;
+  }
+
+  private campaignHasEnabledIncomplete(campaignId: string, drops: DropProgress[]): boolean {
+    return drops.some(
+      (drop) =>
+        drop.campaignId === campaignId &&
+        !drop.isClaimed &&
+        !drop.disabled &&
+        drop.requiredMinutes > 0 &&
+        drop.watchedMinutes < drop.requiredMinutes,
+    );
+  }
+
+  /** Включить/выключить фарм конкретного дропа (состояние сохраняется на диск). */
+  async setDropDisabled(
+    campaignId: string,
+    dropId: string,
+    disabled: boolean,
+  ): Promise<{ changed: boolean; name: string }> {
+    const key = this.dropKey(campaignId, dropId);
+    const was = this.disabledDrops.has(key);
+    let name = this.lastResult.find(
+      (drop) => drop.campaignId === campaignId && drop.dropId === dropId,
+    )?.name ?? dropId;
+
+    if (was !== disabled) {
+      if (disabled) this.disabledDrops.add(key);
+      else this.disabledDrops.delete(key);
+
+      for (const drop of this.lastResult) {
+        if (drop.campaignId === campaignId && drop.dropId === dropId) {
+          drop.disabled = disabled;
+          name = drop.name;
+        }
+      }
+      this.campaignWatchable.set(
+        campaignId,
+        this.campaignHasEnabledIncomplete(campaignId, this.lastResult),
+      );
+
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      await this.saveState();
+
+      if (this.lastResult.length) {
+        emitEvent({
+          type: 'drops',
+          accountId: this.options.accountId,
+          username: this.options.username,
+          drops: this.lastResult,
+        });
+      }
+    }
+
+    return { changed: was !== disabled, name };
+  }
+
   /**
    * План просмотра: какой канал реально качает дропсы и сколько минут осталось.
    * Берём только кампании с requirementType=WATCH — SUB-кампании просмотром
@@ -164,6 +261,7 @@ export class DropsTracker {
     for (const entry of this.channelCampaigns.values()) {
       for (const campaign of entry.campaigns) {
         if (!campaign.watchable || campaign.remainingMinutes <= 0) continue;
+        if (this.campaignWatchable.get(campaign.campaignId) === false) continue;
         // Кампания закончилась или ещё не началась — слот ей не отдаём.
         const now = Date.now();
         if (campaign.endsAt !== null && campaign.endsAt <= now) continue;
@@ -259,6 +357,7 @@ export class DropsTracker {
       const campaignName = String(campaign?.name ?? campaign?.game?.displayName ?? 'Campaign');
       const gameName = campaign?.game?.name ?? null;
       let hasUnclaimed = false;
+      let hasEnabledIncomplete = false;
 
       for (const drop of campaign?.timeBasedDrops ?? []) {
         const dropEnd = drop?.endAt ? Date.parse(drop.endAt) : null;
@@ -288,12 +387,17 @@ export class DropsTracker {
         ];
         const twitchReward =
           benefitTypes.length > 0 && benefitTypes.every((type) => type === 'BADGE' || type === 'EMOTE');
-        if (!isClaimed) hasUnclaimed = true;
+        const dropId = String(drop?.id ?? '');
+        const disabled = this.isDropDisabled(campaignId, dropId);
+        if (!isClaimed && !disabled) hasUnclaimed = true;
+        if (!isClaimed && !disabled && required > 0 && watched < required) {
+          hasEnabledIncomplete = true;
+        }
 
         const progress: DropProgress = {
           campaignId,
           campaignName,
-          dropId: String(drop?.id ?? ''),
+          dropId,
           name: String(drop?.name ?? campaignName),
           benefit,
           requiredMinutes: required,
@@ -305,15 +409,20 @@ export class DropsTracker {
           channelLogins: loginsByCampaign.get(campaignId) ?? [],
           gameName,
           twitchReward,
+          disabled,
         };
         result.push(progress);
 
-        this.logProgress(progress);
-        // Уже принятую (в т.ч. без привязки игрового аккаунта) награду не дёргаем повторно.
-        if (progress.isClaimable && !this.isClaimSettled(progress.dropInstanceId)) {
-          await this.claim(gql, progress);
+        if (!disabled) {
+          this.logProgress(progress);
+          // Уже принятую (в т.ч. без привязки игрового аккаунта) награду не дёргаем повторно.
+          if (progress.isClaimable && !this.isClaimSettled(progress.dropInstanceId)) {
+            await this.claim(gql, progress);
+          }
         }
       }
+
+      this.campaignWatchable.set(campaignId, hasEnabledIncomplete);
 
       // Предупреждаем один раз за кампанию, если до конца меньше суток,
       // а неполученные дропы ещё остались.
@@ -359,7 +468,7 @@ export class DropsTracker {
   }
 
   private logProgress(progress: DropProgress): void {
-    if (progress.isClaimed) return;
+    if (progress.isClaimed || progress.disabled) return;
     // 100% + доступная награда → сразу claim: не шлём две строки подряд про один дроп.
     if (progress.isClaimable && progress.percent >= 100) return;
     // Награда уже обработана (в т.ч. в прошлом запуске) — прогресс не повторяем.
