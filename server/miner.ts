@@ -80,6 +80,8 @@ export class AccountRuntime {
   private startPromise: Promise<void> | null = null;
   private watchService: WatchService | null = null;
   private watchTimer: NodeJS.Timeout | null = null;
+  /** Ключ последнего набора слотов просмотра (для обновления признака фарма дропов). */
+  private lastTargetsKey = '';
   private watching = false;
   private pointsByLogin = new Map<string, number>();
   private watchErrors = new Map<string, { at: number; reason: string }>();
@@ -145,6 +147,7 @@ export class AccountRuntime {
       getLanguage: () => this.lang,
       getPinnedChannel: (campaignId) => this.campaignChannel.get(campaignId),
       stateDir: this.deps.stateDir,
+      getFarmingState: (progress) => this.farmingStateFor(progress),
     });
   }
 
@@ -160,6 +163,40 @@ export class AccountRuntime {
   /** Текущий язык уведомлений (меняется на лету из config.json). */
   private get lang(): Language {
     return normalizeLanguage(this.config.minerSettings?.language);
+  }
+
+  /** Реально ли дроп фармится сейчас: его закреплённый канал в слотах просмотра и в эфире. */
+  private farmingStateFor(progress: {
+    campaignId: string;
+    dropId: string;
+    channelLogins: string[];
+  }): { farming: boolean; channel: string | null } {
+    const pinned = (
+      this.campaignChannel.get(progress.campaignId) ??
+      progress.channelLogins[0] ??
+      ''
+    ).trim();
+    if (!pinned) return { farming: false, channel: null };
+    const login = pinned.toLowerCase();
+    const target = this.currentTargets.find((item) => item.login.toLowerCase() === login);
+    if (!target) return { farming: false, channel: null };
+    const channel = this.tracked.get(target.channelId);
+    if (!channel || !this.online.get(target.channelId) || !channel.streamId) {
+      return { farming: false, channel: null };
+    }
+    return { farming: true, channel: channel.login };
+  }
+
+  /** Разослать панели свежий срез дропов (например, когда сменились слоты просмотра). */
+  private emitDropsCurrent(): void {
+    const drops = this.dropsSnapshot().drops;
+    if (!drops.length) return;
+    emitEvent({
+      type: 'drops',
+      accountId: this.account.id,
+      username: this.account.username,
+      drops,
+    });
   }
 
   /** Диагностика планировщика просмотра: приоритет, очередь, дропсы, цели. */
@@ -258,7 +295,15 @@ export class AccountRuntime {
 
     if (now >= this.targetsUntil || targets.length < this.currentTargets.length) {
       targets = this.pickWatchTargets();
+      const nextKey = targets
+        .map((target) => target.login.toLowerCase())
+        .sort()
+        .join(',');
       this.currentTargets = targets;
+      if (nextKey !== this.lastTargetsKey) {
+        this.lastTargetsKey = nextKey;
+        this.emitDropsCurrent();
+      }
       const holdSeconds = Math.max(120, Number(this.config.minerSettings?.watchHoldSeconds ?? 360));
       this.targetsUntil = now + holdSeconds * 1000;
     }
@@ -711,7 +756,7 @@ export class AccountRuntime {
     return {
       accountId: this.account.id,
       username: this.account.username,
-      drops: this.drops.snapshot(),
+      drops: this.drops.decoratedSnapshot(),
     };
   }
 

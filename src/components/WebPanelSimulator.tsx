@@ -737,7 +737,7 @@ export const WebPanelSimulator: React.FC = () => {
     Array<{ campaignId: string; dropId: string; name: string; campaignName: string; gameName?: string }>
   >([]);
   const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
-  /** Полный срез дропов по аккаунтам (из WS), для отдельного блока «Фарм дропов». */
+  /** Срез дропов по аккаунтам (WS + опрос) для строки фарма под стримером и меню управления. */
   const [dropsByAccount, setDropsByAccount] = useState<Record<string, any[]>>({});
   const [dropModalTarget, setDropModalTarget] = useState<{ campaignId: string; dropId: string } | null>(null);
   /** Время последнего живого обновления поинтов по WebSocket — защита от гонки с опросом. */
@@ -3035,71 +3035,6 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               </div>
 
-              {/* Отдельный блок активного фарма дропов (не в статистике канала).
-                  Показывается только когда реально фармится незавершённый включённый дроп. */}
-              {(() => {
-                const accountDrops = dropsByAccount[selectedAccount.id] ?? [];
-                const activeDropList = accountDrops.filter((drop: any) => {
-                  if (!drop || drop.isClaimed || drop.disabled) return false;
-                  if (!(Number(drop.requiredMinutes) > 0)) return false;
-                  return Number(drop.watchedMinutes) < Number(drop.requiredMinutes);
-                });
-                if (activeDropList.length === 0) return null;
-                return (
-                  <div className="rounded-xl bg-slate-900 border border-sky-900/50 p-3 sm:p-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                        <Gift className="w-4 h-4 text-sky-400" />
-                        Фарм дропов ({activeDropList.length})
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        нажми на дроп, чтобы открыть управление
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {activeDropList.map((drop: any) => {
-                        const total = Number(drop.requiredMinutes) || 0;
-                        const earned = Number(drop.watchedMinutes) || 0;
-                        const percent = Math.max(0, Math.min(100, Number(drop.percent) || 0));
-                        const remaining = Math.max(0, total - earned);
-                        return (
-                          <button
-                            key={`${drop.campaignId}:${drop.dropId}`}
-                            type="button"
-                            onClick={() =>
-                              setDropModalTarget({ campaignId: drop.campaignId, dropId: drop.dropId })
-                            }
-                            className="text-left bg-slate-950/70 hover:bg-slate-950 border border-slate-800 hover:border-sky-800/70 rounded-xl p-2.5 space-y-1.5 cursor-pointer transition"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-white truncate">{drop.name}</span>
-                              <span className="text-[11px] font-mono font-bold text-sky-300 whitespace-nowrap">
-                                🎁 {earned}/{total}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                              <span className="truncate">
-                                {drop.gameName || "—"}
-                                {drop.campaignName && drop.campaignName !== drop.name
-                                  ? ` · ${drop.campaignName}`
-                                  : ""}
-                              </span>
-                              <span className="whitespace-nowrap">осталось {remaining} мин</span>
-                            </div>
-                            <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
-                              <div
-                                style={{ width: `${percent}%` }}
-                                className="h-full rounded-full bg-gradient-to-r from-sky-500 to-purple-500"
-                              />
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
               <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3305,6 +3240,15 @@ export const WebPanelSimulator: React.FC = () => {
                     <tbody className="divide-y divide-slate-850">
                       {sortStreamers(selectedAccount.streamers).map((s) => {
                         const isExpanded = expandedChannelName === s.name;
+                        // Дропы, которые реально фармятся сейчас именно на этом канале.
+                        const farmingDropsForChannel = (dropsByAccount[selectedAccount.id] ?? []).filter(
+                          (drop: any) =>
+                            drop &&
+                            drop.farming === true &&
+                            !drop.isClaimed &&
+                            !drop.disabled &&
+                            String(drop.farmingChannel ?? "").toLowerCase() === s.name.toLowerCase(),
+                        );
                         // Статистика начислений канала: дневная история из старого
                         // TCPM + текущие события. Показываем накопленное «заработано»,
                         // а не просто текущий баланс.
@@ -3492,6 +3436,58 @@ export const WebPanelSimulator: React.FC = () => {
                                 </div>
                               </td>
                             </tr>
+
+                            {/* Строка активного фарма дропа под стримером: только пока дроп реально фармится. */}
+                            {farmingDropsForChannel.length > 0 && (
+                              <tr className="channel-drop-row bg-sky-950/20 border-b border-sky-900/40">
+                                <td colSpan={7} className="py-2 px-1 sm:px-2">
+                                  <div className="space-y-1.5">
+                                    {farmingDropsForChannel.map((drop: any) => {
+                                      const total = Number(drop.requiredMinutes) || 0;
+                                      const earned = Number(drop.watchedMinutes) || 0;
+                                      const percent = Math.max(0, Math.min(100, Number(drop.percent) || 0));
+                                      const remaining = Math.max(0, total - earned);
+                                      return (
+                                        <button
+                                          key={`${drop.campaignId}:${drop.dropId}`}
+                                          type="button"
+                                          onClick={() =>
+                                            setDropModalTarget({ campaignId: drop.campaignId, dropId: drop.dropId })
+                                          }
+                                          className="w-full text-left bg-slate-950/70 hover:bg-slate-950 border border-sky-900/50 hover:border-sky-700 rounded-xl p-2 sm:p-2.5 space-y-1.5 cursor-pointer transition"
+                                          title="Нажми, чтобы открыть управление дропом"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                                            <span className="text-[11px] sm:text-xs font-bold text-white flex items-center gap-1.5 min-w-0 max-w-full">
+                                              <Gift className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                                              <span className="truncate">{drop.name}</span>
+                                            </span>
+                                            <span className="text-[10px] sm:text-[11px] font-mono font-bold text-sky-300 whitespace-nowrap">
+                                              🎁 {earned}/{total} · осталось {remaining} мин
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                            <span className="truncate">
+                                              {drop.gameName || "—"}
+                                              {drop.campaignName && drop.campaignName !== drop.name
+                                                ? ` · ${drop.campaignName}`
+                                                : ""}
+                                            </span>
+                                            <span className="text-sky-400 shrink-0">фарм идёт</span>
+                                          </div>
+                                          <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                                            <div
+                                              style={{ width: `${percent}%` }}
+                                              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-purple-500"
+                                            />
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
 
                             {/* SEPARATE EXPANDABLE GRAPH ROW OPENING DIRECTLY BENEATH STREAMER ROW */}
                             {isExpanded && (

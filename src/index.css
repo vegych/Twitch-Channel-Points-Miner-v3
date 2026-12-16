@@ -121,13 +121,19 @@ select {
   .channel-row > td:nth-child(5) > span.inline-flex > span:last-child {
     font-size: 10px;
   }
-  .channel-table tbody tr.channel-expand-row {
+  .channel-table tbody tr.channel-expand-row,
+  .channel-table tbody tr.channel-drop-row {
     display: block;
+    width: 100%;
   }
-  .channel-expand-row > td {
+  .channel-expand-row > td,
+  .channel-drop-row > td {
     display: block;
     width: 100%;
     padding: 8px 0;
+  }
+  .channel-drop-row > td {
+    padding: 4px 0 8px;
   }
 }
 

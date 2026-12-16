@@ -1042,7 +1042,7 @@ app.get('/api/watch/status', (req: Request, res: Response) => {
   res.json({ success: true, ...status });
 });
 
-/** Актуальный срез дропов аккаунта (для блока «Фарм дропов» и меню управления). */
+/** Актуальный срез дропов аккаунта (строка фарма под стримером и меню управления). */
 app.get('/api/drops/current', (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : '';
   if (!accountId) {

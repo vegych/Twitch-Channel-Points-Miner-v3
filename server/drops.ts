@@ -38,6 +38,10 @@ export interface DropProgress {
   twitchReward: boolean;
   /** Фарм этого дропа отключён вручную (индивидуально для дропа, не кампании/игры). */
   disabled: boolean;
+  /** Дроп реально фармится сейчас (включён, не завершён и его канал в слотах просмотра). */
+  farming: boolean;
+  /** Канал, через который реально идёт фарм (логин), или null. */
+  farmingChannel: string | null;
 }
 
 export interface DropsTrackerOptions {
@@ -50,6 +54,12 @@ export interface DropsTrackerOptions {
   getPinnedChannel?: (campaignId: string) => string | null | undefined;
   /** Каталог, где хранить drops-state-<account>.json (антидубль после рестарта). */
   stateDir?: string;
+  /** Идёт ли реальный фарм дропа сейчас и на каком канале. */
+  getFarmingState?: (progress: {
+    campaignId: string;
+    dropId: string;
+    channelLogins: string[];
+  }) => { farming: boolean; channel: string | null };
 }
 
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
@@ -160,8 +170,27 @@ export class DropsTracker {
     return this.lastResult;
   }
 
+  /** Последний срез с актуальными признаками фарма (для панели и WS). */
+  decoratedSnapshot(): DropProgress[] {
+    for (const drop of this.lastResult) this.applyFarming(drop);
+    return this.lastResult;
+  }
+
   setAutoClaim(enabled: boolean): void {
     this.options = { ...this.options, autoClaim: enabled };
+  }
+
+  /** Дополняет дроп актуальным состоянием фарма (канал в слотах просмотра). */
+  private applyFarming(progress: DropProgress): DropProgress {
+    const eligible =
+      !progress.disabled &&
+      !progress.isClaimed &&
+      progress.requiredMinutes > 0 &&
+      progress.watchedMinutes < progress.requiredMinutes;
+    const state = eligible ? this.options.getFarmingState?.(progress) : null;
+    progress.farming = Boolean(state?.farming);
+    progress.farmingChannel = state?.farming ? state.channel : null;
+    return progress;
   }
 
   private dropKey(campaignId: string, dropId: string): string {
@@ -239,10 +268,14 @@ export class DropsTracker {
           name = drop.name;
         }
       }
-      this.campaignWatchable.set(
-        campaignId,
-        this.campaignHasEnabledIncomplete(campaignId, this.lastResult),
-      );
+      const stillIncomplete = this.campaignHasEnabledIncomplete(campaignId, this.lastResult);
+      this.campaignWatchable.set(campaignId, stillIncomplete);
+      // Все включённые дропы кампании добиты/отключены — снимаем отметку о конце,
+      // чтобы после возобновления фарма уведомление снова могло прийти.
+      if (!stillIncomplete) this.endingNotified.delete(campaignId);
+      for (const drop of this.lastResult) {
+        if (drop.campaignId === campaignId) this.applyFarming(drop);
+      }
 
       if (this.saveTimer) {
         clearTimeout(this.saveTimer);
@@ -369,8 +402,8 @@ export class DropsTracker {
       const campaignId = String(campaign?.id ?? '');
       const campaignName = String(campaign?.name ?? campaign?.game?.displayName ?? 'Campaign');
       const gameName = campaign?.game?.name ?? null;
-      let hasUnclaimed = false;
       let hasEnabledIncomplete = false;
+      let hasActivelyFarmed = false;
 
       for (const drop of campaign?.timeBasedDrops ?? []) {
         const dropEnd = drop?.endAt ? Date.parse(drop.endAt) : null;
@@ -402,7 +435,6 @@ export class DropsTracker {
           benefitTypes.length > 0 && benefitTypes.every((type) => type === 'BADGE' || type === 'EMOTE');
         const dropId = String(drop?.id ?? '');
         const disabled = this.isDropDisabled(campaignId, dropId);
-        if (!isClaimed && !disabled) hasUnclaimed = true;
         if (!isClaimed && !disabled && required > 0 && watched < required) {
           hasEnabledIncomplete = true;
         }
@@ -423,7 +455,11 @@ export class DropsTracker {
           gameName,
           twitchReward,
           disabled,
+          farming: false,
+          farmingChannel: null,
         };
+        this.applyFarming(progress);
+        if (progress.farming) hasActivelyFarmed = true;
         result.push(progress);
 
         if (!disabled) {
@@ -438,10 +474,10 @@ export class DropsTracker {
       this.campaignWatchable.set(campaignId, hasEnabledIncomplete);
 
       // Предупреждаем один раз за кампанию, если до конца меньше суток,
-      // а неполученные дропы ещё остались.
+      // и в ней есть дроп, который реально фармится сейчас (отключённые не считаем).
       const now = Date.now();
       if (
-        hasUnclaimed &&
+        hasActivelyFarmed &&
         campaignEnd !== null &&
         campaignEnd > now &&
         campaignEnd - now <= 24 * 60 * 60_000 &&
