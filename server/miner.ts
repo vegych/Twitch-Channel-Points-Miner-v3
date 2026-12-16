@@ -603,6 +603,13 @@ export class AccountRuntime {
         );
         this.deps.points.endStream(this.account.id, prev.login, prev.streamId, prev.startedAt);
         if (res.reset) {
+          emitEvent({
+            type: 'streak',
+            accountId: this.account.id,
+            channelLogin: prev.login,
+            count: res.count,
+            awarded: false,
+          });
           log('warn', `[${this.account.username}] 🔥 стрик ${prev.login} сброшен: WATCH_STREAK не получен`, {
             category: 'SYSTEM',
             accountId: this.account.id,
@@ -631,6 +638,13 @@ export class AccountRuntime {
         channel.startedAt ?? null,
       );
       if (res.reset) {
+        emitEvent({
+          type: 'streak',
+          accountId: this.account.id,
+          channelLogin: channel.login,
+          count: res.count,
+          awarded: false,
+        });
         log('warn', `[${this.account.username}] 🔥 стрик ${channel.login} сброшен: пропущен стрим без WATCH_STREAK`, {
           category: 'SYSTEM',
           accountId: this.account.id,
@@ -917,6 +931,14 @@ export class AccountRuntime {
     if (earned.reasonCode === 'WATCH_STREAK') {
       const currentStreamId = this.tracked.get(earned.channelId)?.streamId ?? null;
       const streak = this.deps.streaks.onAward(this.account.id, login, currentStreamId);
+      // Мгновенно обновляем счётчик и галочку в UI (не ждём следующего опроса статистики).
+      emitEvent({
+        type: 'streak',
+        accountId: this.account.id,
+        channelLogin: login,
+        count: streak.count,
+        awarded: true,
+      });
       if (streak.incremented) {
         log('success', `🔥 ${login}: стрик просмотра ${streak.count}`, {
           category: 'SYSTEM',

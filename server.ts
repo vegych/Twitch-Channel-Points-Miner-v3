@@ -35,7 +35,7 @@ import { AiAdvisor } from './server/ai/advisor';
 import { computeStake, oddsFor, stakeFor } from './server/ai/strategy';
 import { MinerManager } from './server/miner';
 import { resolveStreamerSettings } from './server/streamer-settings';
-import { bus, history, initHistory, log } from './server/bus';
+import { bus, emitEvent, history, initHistory, log } from './server/bus';
 import { applyProxy, anyProxyChain, telegramProxyChain } from './server/proxy';
 import { TelegramBot } from './server/telegram/bot';
 import { classifyTelegramEvent } from './server/telegram/events';
@@ -1091,6 +1091,15 @@ app.post('/api/streaks/set', async (req: Request, res: Response) => {
   await streaks.load();
   const awardedStream = miner.isStreakAwarded(String(accountId), String(login));
   const entry = streaks.setCount(String(accountId), String(login), Number(count) || 0, awardedStream);
+  // Сохраняем на диск сразу, чтобы значение не потерялось при быстром перезапуске.
+  await streaks.flush();
+  emitEvent({
+    type: 'streak',
+    accountId: String(accountId),
+    channelLogin: String(login),
+    count: entry.count,
+    awarded: Boolean(entry.awarded),
+  });
   res.json({ success: true, count: entry.count, awardedStream });
 });
 

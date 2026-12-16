@@ -715,6 +715,8 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDailyLoading, setPointsDailyLoading] = useState<boolean>(false);
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
+  /** Время последнего живого обновления поинтов по WebSocket — защита от гонки с опросом. */
+  const lastPointsWsAtRef = useRef<number>(0);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
 
   // Synchronization refs to avoid stale closures in background polling loops
@@ -2185,12 +2187,38 @@ export const WebPanelSimulator: React.FC = () => {
           return;
         }
 
-        if (payload?.type === "points" || payload?.type === "claim") applyBalance(payload);
+        if (payload?.type === "points" || payload?.type === "claim") {
+          applyBalance(payload);
+          lastPointsWsAtRef.current = Date.now();
+        }
         if (payload?.type === "drops") applyDrops(payload);
         if (payload?.type === "status") applyStatus(payload);
 
+        // Мгновенное обновление стрика (получен WATCH_STREAK / сброс / ручная установка).
+        if (payload?.type === "streak" && payload?.accountId && payload?.channelLogin) {
+          setAccounts((prev) =>
+            prev.map((acc) =>
+              acc.id === payload.accountId
+                ? {
+                    ...acc,
+                    streamers: acc.streamers.map((s) =>
+                      s.name.toLowerCase() === String(payload.channelLogin).toLowerCase()
+                        ? {
+                            ...s,
+                            streakDays: Math.max(0, Number(payload.count) || 0),
+                            streakToday: Boolean(payload.awarded),
+                          }
+                        : s,
+                    ),
+                  }
+                : acc,
+            ),
+          );
+        }
+
         // Сервер присылает авторитетное «сегодня» (00:00–00:00) и сумму канала за стрим.
         if (payload?.type === "points-stats") {
+          if (typeof payload.today === "number") lastPointsWsAtRef.current = Date.now();
           setAccounts((prev) =>
             prev.map((acc) => {
               if (acc.id !== payload.accountId) return acc;
@@ -2287,10 +2315,14 @@ export const WebPanelSimulator: React.FC = () => {
 
     let cancelled = false;
     const refreshToday = async () => {
+      const startedAt = Date.now();
       try {
         const res = await fetch(`/api/stats/today?accountId=${encodeURIComponent(accountId)}`);
         const data = await res.json();
         if (cancelled || !data.success || typeof data.today !== "number") return;
+        // Если за время запроса уже пришло живое обновление по WebSocket —
+        // не затираем более свежее значение устаревшим ответом опроса.
+        if (lastPointsWsAtRef.current > startedAt) return;
         setAccounts((prev) =>
           prev.map((acc) =>
             acc.id === accountId ? { ...acc, pointsToday: Math.max(0, Number(data.today) || 0) } : acc,
@@ -2347,46 +2379,65 @@ export const WebPanelSimulator: React.FC = () => {
   const handleSaveStreamerEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStreamer || !selectedAccount?.id) return;
+    const accountId = selectedAccount.id;
+    const streamerName = editingStreamer.streamerName;
     const count = Math.max(0, Math.floor(Number(editingStreamer.streakDays) || 0));
+    const previousCount =
+      selectedAccount.streamers.find((s) => s.name.toLowerCase() === streamerName.toLowerCase())?.streakDays ?? 0;
+
+    // Сразу показываем новое значение в интерфейсе, не дожидаясь ответа сети.
+    setAccounts((prev) =>
+      prev.map((acc) =>
+        acc.id === accountId
+          ? {
+              ...acc,
+              streamers: acc.streamers.map((s) =>
+                s.name.toLowerCase() === streamerName.toLowerCase()
+                  ? { ...s, streakDays: count }
+                  : s,
+              ),
+            }
+          : acc,
+      ),
+    );
+    setEditingStreamer(null);
+
     try {
       const res = await fetch("/api/streaks/set", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accountId: selectedAccount.id,
-          login: editingStreamer.streamerName,
-          count,
-        }),
+        body: JSON.stringify({ accountId, login: streamerName, count }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data?.error || `HTTP ${res.status}`);
 
-      setAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === selectedAccount.id
-            ? {
-                ...acc,
-                streamers: acc.streamers.map((s) =>
-                  s.name.toLowerCase() === editingStreamer.streamerName.toLowerCase()
-                    ? { ...s, streakDays: count }
-                    : s,
-                ),
-              }
-            : acc,
-        ),
-      );
       setStatsRefreshToken((v) => v + 1);
       setFarmingLogsHistory((prev) => [
         {
           id: `log-streak-set-${Date.now()}`,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
           category: "SYSTEM",
-          text: `🔥 Стрик канала ${editingStreamer.streamerName} установлен вручную: ${count}`,
+          text: `🔥 Стрик канала ${streamerName} установлен вручную: ${count}`,
           colorClass: "text-amber-300 font-bold",
         },
         ...prev,
       ]);
     } catch (err: any) {
+      // Сервер не сохранил — откатываем значение обратно.
+      setAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === accountId
+            ? {
+                ...acc,
+                streamers: acc.streamers.map((s) =>
+                  s.name.toLowerCase() === streamerName.toLowerCase()
+                    ? { ...s, streakDays: previousCount }
+                    : s,
+                ),
+              }
+            : acc,
+        ),
+      );
       setFarmingLogsHistory((prev) => [
         {
           id: `log-streak-err-${Date.now()}`,
@@ -2398,7 +2449,6 @@ export const WebPanelSimulator: React.FC = () => {
         ...prev,
       ]);
     }
-    setEditingStreamer(null);
   };
 
   // Direct 1-click Add to Blacklist from anywhere
