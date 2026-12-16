@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Туннель для Mini App: Cloudflare quick tunnel, а если он не поднялся/не резолвится —
-# резервный SSH-туннель localhost.run (тоже HTTPS, без аккаунта).
+# резервный SSH-туннель serveo.net (тоже HTTPS, без аккаунта).
 # Обновляет MINIAPP_URL в .env и кнопку Mini App в Telegram без перезапуска панели.
 set -u
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$DIR/.env"
 LOG_CF="/tmp/twitch-miner-tunnel.log"
-LOG_LHR="/tmp/twitch-miner-lhr.log"
+LOG_SERVEO="/tmp/twitch-miner-serveo.log"
 SERVICE="twitch-panel"
 
 publish_url() {
@@ -82,24 +82,23 @@ try_cloudflare() {
   return 1
 }
 
-try_localhost_run() {
-  echo "$(date -Is) запускаю резервный туннель localhost.run..."
-  : > "$LOG_LHR"
+try_serveo() {
+  echo "$(date -Is) запускаю резервный туннель serveo.net..."
+  : > "$LOG_SERVEO"
   ssh -o StrictHostKeyChecking=accept-new \
     -o UserKnownHostsFile=/root/.ssh/known_hosts \
     -o ConnectTimeout=10 \
     -o ServerAliveInterval=30 \
     -o ServerAliveCountMax=3 \
     -o ExitOnForwardFailure=yes \
-    -n -R 80:localhost:3000 nokey@localhost.run >> "$LOG_LHR" 2>&1 &
+    -n -R 80:localhost:3000 serveo.net >> "$LOG_SERVEO" 2>&1 &
   local PID=$!
 
   local LAST_URL=""
   local DEADLINE=$((SECONDS + 35))
   while kill -0 "$PID" 2>/dev/null; do
     local URL
-    URL=$(grep -aoE "https://[a-z0-9.-]+\.(lhr\.life|localhost\.run)" "$LOG_LHR" \
-      | grep -vE '^https://(admin\.)?localhost\.run' | grep -v 'admin\.' | tail -1 || true)
+    URL=$(grep -aoE "https://[a-z0-9-]+\.serveousercontent\.com" "$LOG_SERVEO" | tail -1 || true)
 
     if [ -n "$URL" ] && [ "$URL" != "$LAST_URL" ] && url_ok "$URL"; then
       publish_url "$URL"
@@ -120,7 +119,7 @@ try_localhost_run() {
 
 while true; do
   if ! try_cloudflare; then
-    try_localhost_run
+    try_serveo
   fi
   sleep 3
 done
