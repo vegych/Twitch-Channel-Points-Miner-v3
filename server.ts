@@ -1272,6 +1272,7 @@ async function bootstrap(): Promise<void> {
 
   // Опциональный HTTPS-порт (панель часто открывают по https)
   const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 3443);
+  const HTTPS_HOST = process.env.HTTPS_HOST || HOST;
   if (process.env.USE_HTTPS === 'true') {
     try {
       https
@@ -1279,7 +1280,9 @@ async function bootstrap(): Promise<void> {
           { key: fs.readFileSync(ssl.keyPath), cert: fs.readFileSync(ssl.certPath) },
           app,
         )
-        .listen(HTTPS_PORT, HOST, () => console.log(`🔒 HTTPS: https://${HOST}:${HTTPS_PORT}`));
+        .listen(HTTPS_PORT, HTTPS_HOST, () =>
+          console.log(`🔒 HTTPS: https://${HTTPS_HOST}:${HTTPS_PORT}`),
+        );
     } catch (err) {
       log('warn', `HTTPS не поднялся: ${errorMessage(err)}`);
     }
