@@ -97,6 +97,11 @@ export class AccountRuntime {
   private mentionCooldown = new Map<string, number>();
   /** Закрепление: кампания дропса → канал, через который качаем прогресс. */
   private campaignChannel = new Map<string, string>();
+  /** Детектор застоя дропов: кампания → наблюдение за прогрессом на закреплённом канале. */
+  private dropStall = new Map<
+    string,
+    { pinned: string; progress: number; since: number; logged: boolean; blocked: Set<string> }
+  >();
   /** Результаты ставок, которые уже залогированы (points-earned и event-resolved не дублируются). */
   private resultLogged = new Set<string>();
   /** Держим выбранные каналы дольше одного тика — иначе просмотр не накапливается. */
@@ -236,6 +241,12 @@ export class AccountRuntime {
     if (this.config.minerSettings?.watchEnabled === false) return;
     if (!this.watchService) return;
 
+    // Если на закреплённом за дроп-кампанией канале прогресс стоит 10 минут —
+    // переключаем кампанию на другой живой канал (и сразу пересобираем слоты).
+    if (this.checkDropStalls()) {
+      this.targetsUntil = 0;
+    }
+
     // Держим пару каналов фиксированной, пока не истечёт окно просмотра:
     // Twitch засчитывает только непрерывные минуты, а не «перескоки» раз в 20 с.
     const now = Date.now();
@@ -374,6 +385,142 @@ export class AccountRuntime {
         gameId: channel.gameId,
       };
     });
+  }
+
+  /**
+   * Застой дропа: если закреплённый канал реально смотрится, а суммарные
+   * просмотренные минуты незавершённых дропов кампании не меняются 10 минут —
+   * пробуем другой живой канал для этой же кампании.
+   */
+  private checkDropStalls(): boolean {
+    const snapshot = this.drops.snapshot();
+    if (snapshot.length === 0) return false;
+
+    const plan = this.preferredDropPlan();
+    const activeCampaigns = new Set<string>();
+    for (const value of plan.values()) activeCampaigns.add(value.campaignId);
+
+    for (const campaignId of [...this.dropStall.keys()]) {
+      if (!activeCampaigns.has(campaignId)) this.dropStall.delete(campaignId);
+    }
+
+    const progressByCampaign = new Map<string, number>();
+    const names = new Map<string, string>();
+    for (const progress of snapshot) {
+      if (!activeCampaigns.has(progress.campaignId)) continue;
+      if (progress.isClaimed || progress.percent >= 100) continue;
+      progressByCampaign.set(
+        progress.campaignId,
+        (progressByCampaign.get(progress.campaignId) ?? 0) + Math.max(0, progress.watchedMinutes),
+      );
+      if (!names.has(progress.campaignId)) names.set(progress.campaignId, progress.campaignName);
+    }
+
+    const now = Date.now();
+    const stallMs = 10 * 60_000;
+    let switched = false;
+
+    for (const campaignId of activeCampaigns) {
+      const progress = progressByCampaign.get(campaignId);
+      if (progress === undefined) {
+        this.dropStall.delete(campaignId);
+        continue;
+      }
+
+      const pinnedRaw = this.campaignChannel.get(campaignId) ?? '';
+      const pinned = pinnedRaw.toLowerCase();
+      if (!pinned) continue;
+
+      const channel = [...this.tracked.values()].find(
+        (item) => item.login.toLowerCase() === pinned,
+      );
+      const isLive = Boolean(channel && this.online.get(channel.channelId));
+      const watchedNow = this.currentTargets.some(
+        (target) => target.login.toLowerCase() === pinned,
+      );
+
+      // Считаем застой только пока канал реально в слотах просмотра.
+      if (!isLive || !watchedNow) {
+        const state = this.dropStall.get(campaignId);
+        if (state) {
+          state.since = now;
+          state.pinned = pinned;
+        }
+        continue;
+      }
+
+      const state = this.dropStall.get(campaignId);
+      if (!state) {
+        this.dropStall.set(campaignId, {
+          pinned,
+          progress,
+          since: now,
+          logged: false,
+          blocked: new Set(),
+        });
+        continue;
+      }
+
+      if (state.pinned !== pinned) {
+        state.pinned = pinned;
+        state.progress = progress;
+        state.since = now;
+        state.logged = false;
+        continue;
+      }
+
+      if (progress !== state.progress) {
+        const advanced = progress > state.progress;
+        state.progress = progress;
+        state.since = now;
+        state.logged = false;
+        if (advanced) state.blocked.clear();
+        continue;
+      }
+
+      if (now - state.since < stallMs) continue;
+
+      state.blocked.add(pinned);
+      const alt = this.drops.alternativeChannelForCampaign(
+        campaignId,
+        pinned,
+        (login) => {
+          const candidate = [...this.tracked.values()].find(
+            (item) => item.login.toLowerCase() === login.toLowerCase(),
+          );
+          return Boolean(candidate && this.online.get(candidate.channelId));
+        },
+        state.blocked,
+      );
+      const name = names.get(campaignId) ?? campaignId;
+
+      if (alt) {
+        const stalledMinutes = Math.max(1, Math.round((now - state.since) / 60_000));
+        this.campaignChannel.set(campaignId, alt);
+        this.dropStall.set(campaignId, {
+          pinned: alt,
+          progress,
+          since: now,
+          logged: false,
+          blocked: state.blocked,
+        });
+        log('warn', `🔄 Дроп-прогресс «${name}» не меняется ${stalledMinutes} мин — переключаю канал: ${pinned} → ${alt}`, {
+          category: 'DROP',
+          accountId: this.account.id,
+          streamer: name,
+        });
+        switched = true;
+      } else if (!state.logged) {
+        state.logged = true;
+        log('warn', `⚠️ Дроп-прогресс «${name}» не меняется 10 мин — альтернативного канала в эфире нет`, {
+          category: 'DROP',
+          accountId: this.account.id,
+          streamer: name,
+        });
+      }
+    }
+
+    return switched;
   }
 
   /** Упоминания в чате: не чаще одного раза в минуту на пару канал+автор. */

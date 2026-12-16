@@ -395,6 +395,14 @@ export const TELEGRAM_EVENTS_LIST = [
     badgeColor: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
   },
   {
+    id: "DROP_ENDING",
+    code: "Events.DROP_ENDING",
+    name: "Кампания Drops скоро закончится (DROP_ENDING)",
+    category: "🎁 Бонусы и Дропы",
+    description: "Кампания с неполученными дропами заканчивается менее чем через 24 часа",
+    badgeColor: "bg-orange-500/20 text-orange-300 border-orange-500/30",
+  },
+  {
     id: "STREAK",
     code: "Events.STREAK",
     name: "Серия просмотров (+450 pts)",

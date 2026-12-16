@@ -34,6 +34,8 @@ export interface DropProgress {
   channelLogins: string[];
   /** Игра кампании. */
   gameName: string | null;
+  /** Twitch-side награда (бейдж/эмодзи) — не требует привязки игрового аккаунта. */
+  twitchReward: boolean;
 }
 
 export interface DropsTrackerOptions {
@@ -62,6 +64,8 @@ export class DropsTracker {
   >();
   private lastResult: DropProgress[] = [];
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Уже отправленные предупреждения о скором конце кампании: campaignId → endAt. */
+  private endingNotified = new Map<string, string>();
 
   constructor(private options: DropsTrackerOptions) {
     this.loadState();
@@ -81,6 +85,7 @@ export class DropsTracker {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as {
         claims?: Record<string, ClaimState>;
         percents?: Record<string, number>;
+        ending?: Record<string, string>;
       };
       for (const [key, value] of Object.entries(raw.claims ?? {})) {
         if (value === 'success' || value === 'not-connected' || value === 'failed') {
@@ -90,6 +95,9 @@ export class DropsTracker {
       for (const [key, value] of Object.entries(raw.percents ?? {})) {
         const percent = Number(value);
         if (Number.isFinite(percent)) this.lastPercent.set(key, percent);
+      }
+      for (const [key, value] of Object.entries(raw.ending ?? {})) {
+        if (typeof value === 'string') this.endingNotified.set(key, value);
       }
     } catch {
       // файла ещё нет или он повреждён — начнём с чистого состояния
@@ -114,6 +122,7 @@ export class DropsTracker {
       const payload = {
         claims: Object.fromEntries(this.claimLog),
         percents: Object.fromEntries(this.lastPercent),
+        ending: Object.fromEntries(this.endingNotified),
       };
       await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
       await fs.rename(tmp, file);
@@ -172,6 +181,34 @@ export class DropsTracker {
   }
 
   /**
+   * Другой живой канал для той же кампании (когда на закреплённом канале
+   * прогресс дропа не растёт). Возвращает логин или null.
+   */
+  alternativeChannelForCampaign(
+    campaignId: string,
+    currentLogin: string,
+    isLive: (login: string) => boolean,
+    blocked?: Set<string>,
+  ): string | null {
+    const current = currentLogin.toLowerCase();
+    const now = Date.now();
+    const candidates: Array<{ login: string; remainingMinutes: number }> = [];
+
+    for (const entry of this.channelCampaigns.values()) {
+      const login = entry.login.toLowerCase();
+      if (login === current || blocked?.has(login) || !isLive(login)) continue;
+      const campaign = entry.campaigns.find((item) => item.campaignId === campaignId);
+      if (!campaign || !campaign.watchable || campaign.remainingMinutes <= 0) continue;
+      if (campaign.endsAt !== null && campaign.endsAt <= now) continue;
+      if (campaign.startsAt !== null && campaign.startsAt > now) continue;
+      candidates.push({ login, remainingMinutes: campaign.remainingMinutes });
+    }
+
+    candidates.sort((a, b) => a.remainingMinutes - b.remainingMinutes);
+    return candidates[0]?.login ?? null;
+  }
+
+  /**
    * @param liveChannels каналы, которые сейчас в эфире (по ним ищутся кампании)
    */
   async refresh(
@@ -220,6 +257,8 @@ export class DropsTracker {
 
       const campaignId = String(campaign?.id ?? '');
       const campaignName = String(campaign?.name ?? campaign?.game?.displayName ?? 'Campaign');
+      const gameName = campaign?.game?.name ?? null;
+      let hasUnclaimed = false;
 
       for (const drop of campaign?.timeBasedDrops ?? []) {
         const dropEnd = drop?.endAt ? Date.parse(drop.endAt) : null;
@@ -233,9 +272,23 @@ export class DropsTracker {
         // (например, пока не привязан игровой аккаунт).
         const isClaimed = Boolean(state?.isClaimed);
 
+        const benefits: any[] = (drop?.benefitEdges ?? [])
+          .map((edge: any) => edge?.benefit)
+          .filter(Boolean);
         const benefit =
-          [...new Set((drop?.benefitEdges ?? []).map((edge: any) => edge?.benefit?.name).filter(Boolean))].join(', ') ||
+          [...new Set(benefits.map((item) => item?.name).filter(Boolean))].join(', ') ||
           String(drop?.name ?? campaignName);
+        // Бейджи и эмодзи Twitch выдаёт сам — привязка игрового аккаунта не нужна.
+        const benefitTypes = [
+          ...new Set(
+            benefits
+              .map((item) => String(item?.distributionType ?? '').toUpperCase())
+              .filter(Boolean),
+          ),
+        ];
+        const twitchReward =
+          benefitTypes.length > 0 && benefitTypes.every((type) => type === 'BADGE' || type === 'EMOTE');
+        if (!isClaimed) hasUnclaimed = true;
 
         const progress: DropProgress = {
           campaignId,
@@ -250,7 +303,8 @@ export class DropsTracker {
           isClaimable: !isClaimed && Boolean(dropInstanceId),
           dropInstanceId,
           channelLogins: loginsByCampaign.get(campaignId) ?? [],
-          gameName: campaign?.game?.name ?? null,
+          gameName,
+          twitchReward,
         };
         result.push(progress);
 
@@ -259,6 +313,31 @@ export class DropsTracker {
         if (progress.isClaimable && !this.isClaimSettled(progress.dropInstanceId)) {
           await this.claim(gql, progress);
         }
+      }
+
+      // Предупреждаем один раз за кампанию, если до конца меньше суток,
+      // а неполученные дропы ещё остались.
+      const now = Date.now();
+      if (
+        hasUnclaimed &&
+        campaignEnd !== null &&
+        campaignEnd > now &&
+        campaignEnd - now <= 24 * 60 * 60_000 &&
+        this.endingNotified.get(campaignId) !== String(campaign.endAt)
+      ) {
+        this.endingNotified.set(campaignId, String(campaign.endAt));
+        this.scheduleSave();
+        const hours = Math.max(1, Math.ceil((campaignEnd - now) / 3_600_000));
+        const game = String(gameName ?? '').trim();
+        const campaignLabel = game ? `${campaignName} (${game})` : campaignName;
+        const pinned = this.options.getPinnedChannel?.(campaignId) ?? loginsByCampaign.get(campaignId)?.[0] ?? '';
+        const where = [game, pinned].filter(Boolean).join(' • ');
+        log('warn', `${t(this.lang(), 'log.dropEnding', { campaign: campaignLabel, hours })}${where ? ` • ${where}` : ''}`, {
+          category: 'DROP',
+          accountId: this.options.accountId,
+          streamer: campaignName,
+          dropEvent: 'DROP_ENDING',
+        });
       }
     }
 
@@ -323,9 +402,11 @@ export class DropsTracker {
       return;
     }
 
+    // Для бейджей/эмодзи (BADGE/EMOTE) привязка игрового аккаунта не нужна:
+    // награда уже выдана на Twitch, даже если isUserAccountConnected=false.
     const state: 'success' | 'not-connected' | 'failed' = !result.ok
       ? 'failed'
-      : result.isUserAccountConnected === false
+      : result.isUserAccountConnected === false && !progress.twitchReward
         ? 'not-connected'
         : 'success';
 

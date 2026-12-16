@@ -50,6 +50,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 Получено: {label} {watched}/{required} ({percent}%)',
     'log.dropNotConnected': '📦 {label}: награда принята, но игровой аккаунт не привязан',
     'log.dropFailed': '⚠️ Дроп {label} не выдан: {reason}',
+    'log.dropEnding': '⏳ Кампания «{campaign}» заканчивается через {hours} ч — остались неполученные дропы',
   },
   en: {
     'bot.panel': 'Open panel',
@@ -79,6 +80,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 Claimed: {label} {watched}/{required} ({percent}%)',
     'log.dropNotConnected': '📦 {label}: reward accepted, but the game account is not linked',
     'log.dropFailed': '⚠️ Drop {label} was not granted: {reason}',
+    'log.dropEnding': '⏳ Campaign "{campaign}" ends in {hours} h — unclaimed drops remain',
   },
   es: {
     'bot.panel': 'Abrir panel',
@@ -108,6 +110,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 Obtenido: {label} {watched}/{required} ({percent}%)',
     'log.dropNotConnected': '📦 {label}: recompensa aceptada, pero la cuenta del juego no está vinculada',
     'log.dropFailed': '⚠️ El drop {label} no se entregó: {reason}',
+    'log.dropEnding': '⏳ La campaña «{campaign}» termina en {hours} h — quedan drops sin reclamar',
   },
   de: {
     'bot.panel': 'Panel öffnen',
@@ -137,6 +140,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 Erhalten: {label} {watched}/{required} ({percent}%)',
     'log.dropNotConnected': '📦 {label}: Belohnung akzeptiert, aber das Spielkonto ist nicht verknüpft',
     'log.dropFailed': '⚠️ Drop {label} nicht vergeben: {reason}',
+    'log.dropEnding': '⏳ Kampagne „{campaign}“ endet in {hours} Std. — noch nicht erhaltene Drops übrig',
   },
   zh: {
     'bot.panel': '打开面板',
@@ -166,6 +170,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 已领取：{label} {watched}/{required}（{percent}%）',
     'log.dropNotConnected': '📦 {label}：奖励已接受，但游戏账号尚未绑定',
     'log.dropFailed': '⚠️ 掉落 {label} 未发放：{reason}',
+    'log.dropEnding': '⏳ 活动「{campaign}」将在 {hours} 小时后结束 — 还有未领取的掉落',
   },
   fr: {
     'bot.panel': 'Ouvrir le panneau',
@@ -195,6 +200,7 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropClaim': '📦 Obtenu : {label} {watched}/{required} ({percent}%)',
     'log.dropNotConnected': '📦 {label} : récompense acceptée, mais le compte de jeu n’est pas lié',
     'log.dropFailed': '⚠️ Le drop {label} n’a pas été accordé : {reason}',
+    'log.dropEnding': '⏳ La campagne « {campaign} » se termine dans {hours} h — des drops non réclamés restent',
   },
 };
 

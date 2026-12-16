@@ -15,8 +15,9 @@ export function classifyTelegramEvent(event: any): string | null {
   if (event?.mention) return 'CHAT_MENTION';
   // Обновления шлём всегда: это системное уведомление, а не спам аккаунта.
   if (event?.updateAvailable) return null;
-  // Новые события ставок помечаются явно — надёжнее, чем разбор текста.
+  // Новые события ставок/дропов помечаются явно — надёжнее, чем разбор текста.
   if (event?.betEvent) return String(event.betEvent);
+  if (event?.dropEvent) return String(event.dropEvent);
 
   switch (reason) {
     case 'WATCH':
