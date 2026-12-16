@@ -682,7 +682,13 @@ export class AccountRuntime {
   }
 
   /** Список отключённых вручную дропов аккаунта. */
-  getDisabledDrops(): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
+  getDisabledDrops(): Array<{
+    campaignId: string;
+    dropId: string;
+    name: string;
+    campaignName: string;
+    gameName: string;
+  }> {
     return this.drops.disabledList();
   }
 
@@ -1776,7 +1782,13 @@ export class MinerManager {
   }
 
   /** Список отключённых вручную дропов у аккаунта. */
-  getDisabledDrops(accountId: string): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
+  getDisabledDrops(accountId: string): Array<{
+    campaignId: string;
+    dropId: string;
+    name: string;
+    campaignName: string;
+    gameName: string;
+  }> {
     const runtime = this.runtimes.get(accountId);
     return runtime ? runtime.getDisabledDrops() : [];
   }

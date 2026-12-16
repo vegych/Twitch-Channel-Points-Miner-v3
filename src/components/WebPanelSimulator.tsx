@@ -90,6 +90,7 @@ interface StreamerItem {
     campaignId?: string;
     dropId?: string;
     disabled?: boolean;
+    gameName?: string;
   };
   status: "mining" | "idle" | "paused";
   winRate: number;
@@ -727,7 +728,7 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
   const [disabledDropsList, setDisabledDropsList] = useState<
-    Array<{ campaignId: string; dropId: string; name: string; campaignName: string }>
+    Array<{ campaignId: string; dropId: string; name: string; campaignName: string; gameName?: string }>
   >([]);
   const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
   /** Время последнего живого обновления поинтов по WebSocket — защита от гонки с опросом. */
@@ -2146,6 +2147,7 @@ export const WebPanelSimulator: React.FC = () => {
                   campaignId: String(drop.campaignId ?? ""),
                   dropId: String(drop.dropId ?? ""),
                   disabled: Boolean(drop.disabled),
+                  gameName: String(drop.gameName ?? ""),
                 },
               };
             }),
@@ -3563,6 +3565,9 @@ export const WebPanelSimulator: React.FC = () => {
                                                 </span>
                                                 <span className="text-[11px] text-slate-400">
                                                   Награда: <strong className="text-amber-300">{dInfo.rewardName}</strong>
+                                                  {dInfo.gameName && (
+                                                    <> • Игра: <strong className="text-sky-200">{dInfo.gameName}</strong></>
+                                                  )}
                                                 </span>
                                               </div>
                                             </div>
@@ -3686,6 +3691,7 @@ export const WebPanelSimulator: React.FC = () => {
                       >
                         <span className="text-slate-300 min-w-0 truncate">
                           <strong className="text-white">{item.name}</strong>
+                          {item.gameName && <span className="text-sky-300"> · {item.gameName}</span>}
                           {item.campaignName && item.campaignName !== item.name && (
                             <span className="text-slate-500"> · {item.campaignName}</span>
                           )}

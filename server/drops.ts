@@ -173,8 +173,20 @@ export class DropsTracker {
   }
 
   /** Список отключённых вручную дропов (для кнопки «Возобновить» в панели). */
-  disabledList(): Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> {
-    const out: Array<{ campaignId: string; dropId: string; name: string; campaignName: string }> = [];
+  disabledList(): Array<{
+    campaignId: string;
+    dropId: string;
+    name: string;
+    campaignName: string;
+    gameName: string;
+  }> {
+    const out: Array<{
+      campaignId: string;
+      dropId: string;
+      name: string;
+      campaignName: string;
+      gameName: string;
+    }> = [];
     for (const key of this.disabledDrops) {
       const sep = key.indexOf(':');
       if (sep <= 0) continue;
@@ -188,6 +200,7 @@ export class DropsTracker {
         dropId,
         name: found?.name ?? dropId,
         campaignName: found?.campaignName ?? campaignId,
+        gameName: found?.gameName ?? '',
       });
     }
     return out;
