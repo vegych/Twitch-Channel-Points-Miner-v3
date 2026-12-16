@@ -2168,7 +2168,11 @@ export const WebPanelSimulator: React.FC = () => {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
-      socket.onopen = () => setWsConnected(true);
+      socket.onopen = () => {
+        setWsConnected(true);
+        // После reconnect (в т.ч. выход из фона) подтягиваем актуальную статистику.
+        setStatsRefreshToken((v) => v + 1);
+      };
 
       socket.onmessage = (message) => {
         let payload: any;
@@ -2266,6 +2270,7 @@ export const WebPanelSimulator: React.FC = () => {
     if (!accountId) return;
 
     let cancelled = false;
+    const startedAt = Date.now();
     (async () => {
       try {
         const res = await fetch(`/api/stats/points?accountId=${encodeURIComponent(accountId)}`);
@@ -2291,7 +2296,12 @@ export const WebPanelSimulator: React.FC = () => {
             return {
               ...acc,
               streamers,
-              pointsToday: Math.max(0, Number(data.today ?? acc.pointsToday ?? 0)),
+              // Если за время запроса уже пришло живое обновление по WebSocket,
+              // не затираем более свежий «сегодня».
+              pointsToday:
+                lastPointsWsAtRef.current > startedAt
+                  ? acc.pointsToday
+                  : Math.max(0, Number(data.today ?? acc.pointsToday ?? 0)),
               totalPoints: streamers.reduce((sum, s) => sum + s.points, 0),
               accountHistory:
                 Array.isArray(data.history) && data.history.length > 0 ? data.history : acc.accountHistory,
@@ -2333,10 +2343,27 @@ export const WebPanelSimulator: React.FC = () => {
       }
     };
 
+    // Сразу при открытии/возврате в приложение (после фона таймеры WebView могли спать).
+    void refreshToday();
     const timer = setInterval(refreshToday, 30000);
+    const onWake = () => {
+      void refreshToday();
+      setStatsRefreshToken((v) => v + 1);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onWake();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("pageshow", onWake);
+    window.addEventListener("online", onWake);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("pageshow", onWake);
+      window.removeEventListener("online", onWake);
     };
   }, [selectedAccount?.id]);
 
