@@ -52,6 +52,32 @@ url_ok() {
   curl -fsS -o /dev/null --max-time 8 "$URL/api/health" 2>/dev/null
 }
 
+# Пробный quick tunnel: не трогает активный serveo и не меняет URL панели.
+cloudflare_probe() {
+  local log="/tmp/twitch-miner-cf-probe.log"
+  : > "$log"
+  cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate --metrics 127.0.0.1:20246 >> "$log" 2>&1 &
+  local PID=$!
+  local URL=""
+  local DEADLINE=$((SECONDS + 20))
+  local OK=1
+
+  while kill -0 "$PID" 2>/dev/null && [ "$SECONDS" -lt "$DEADLINE" ]; do
+    if [ -z "$URL" ]; then
+      URL=$(grep -aoE "https://[a-z0-9-]+\.trycloudflare\.com" "$log" | head -1 || true)
+    fi
+    if [ -n "$URL" ] && url_ok "$URL"; then
+      OK=0
+      break
+    fi
+    sleep 2
+  done
+
+  kill "$PID" 2>/dev/null || true
+  wait "$PID" 2>/dev/null || true
+  return "$OK"
+}
+
 try_cloudflare() {
   echo "$(date -Is) запускаю Cloudflare quick tunnel..."
   : > "$LOG_CF"
@@ -96,6 +122,8 @@ try_serveo() {
 
   local LAST_URL=""
   local DEADLINE=$((SECONDS + 35))
+  local LAST_CF_CHECK=$SECONDS
+  local CF_RECHECK=${TUNNEL_CF_RECHECK_SEC:-1800}
   while kill -0 "$PID" 2>/dev/null; do
     local URL
     URL=$(grep -aoE "https://[a-z0-9-]+\.serveousercontent\.com" "$LOG_SERVEO" | tail -1 || true)
@@ -103,6 +131,19 @@ try_serveo() {
     if [ -n "$URL" ] && [ "$URL" != "$LAST_URL" ] && url_ok "$URL"; then
       publish_url "$URL"
       LAST_URL="$URL"
+    fi
+
+    # Периодически проверяем, не починился ли Cloudflare quick tunnel:
+    # если да — возвращаемся на него, закрыв serveo-туннель.
+    if [ -n "$LAST_URL" ] && [ $((SECONDS - LAST_CF_CHECK)) -ge "$CF_RECHECK" ]; then
+      LAST_CF_CHECK=$SECONDS
+      echo "$(date -Is) проверяю доступность Cloudflare quick tunnel..."
+      if cloudflare_probe; then
+        echo "$(date -Is) Cloudflare quick tunnel снова работает — возвращаюсь на него"
+        kill "$PID" 2>/dev/null || true
+        wait "$PID" 2>/dev/null || true
+        return 0
+      fi
     fi
 
     if [ -z "$LAST_URL" ] && [ "$SECONDS" -ge "$DEADLINE" ]; then
