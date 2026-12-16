@@ -681,6 +681,19 @@ export class AccountRuntime {
     return result;
   }
 
+  /** Текущий срез дропов аккаунта (отправляется новым WS-клиентам при подключении). */
+  dropsSnapshot(): {
+    accountId: string;
+    username: string;
+    drops: ReturnType<DropsTracker['snapshot']>;
+  } {
+    return {
+      accountId: this.account.id,
+      username: this.account.username,
+      drops: this.drops.snapshot(),
+    };
+  }
+
   /** Список отключённых вручную дропов аккаунта. */
   getDisabledDrops(): Array<{
     campaignId: string;
@@ -1779,6 +1792,17 @@ export class MinerManager {
   isStreakAwarded(accountId: string, login: string): boolean {
     const runtime = this.runtimes.get(accountId);
     return runtime ? runtime.isStreakAwarded(login) : false;
+  }
+
+  /** Срезы дропов всех запущенных аккаунтов (для первичной отправки в WS). */
+  dropsSnapshots(): Array<{
+    accountId: string;
+    username: string;
+    drops: ReturnType<DropsTracker['snapshot']>;
+  }> {
+    return [...this.runtimes.values()]
+      .map((runtime) => runtime.dropsSnapshot())
+      .filter((snapshot) => snapshot.drops.length > 0);
   }
 
   /** Список отключённых вручную дропов у аккаунта. */

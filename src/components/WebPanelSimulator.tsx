@@ -731,6 +731,7 @@ export const WebPanelSimulator: React.FC = () => {
     Array<{ campaignId: string; dropId: string; name: string; campaignName: string; gameName?: string }>
   >([]);
   const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
+  const [dropModalLogin, setDropModalLogin] = useState<string | null>(null);
   /** Время последнего живого обновления поинтов по WebSocket — защита от гонки с опросом. */
   const lastPointsWsAtRef = useRef<number>(0);
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) || accounts[0] || defaultEmptyAccount;
@@ -2115,10 +2116,16 @@ export const WebPanelSimulator: React.FC = () => {
       for (const drop of payload.drops) {
         if (!drop || drop.isClaimed) continue;
         for (const login of drop.channelLogins ?? []) {
-          const current = byChannel.get(String(login).toLowerCase());
-          if (!current || Number(drop.percent) > Number(current.percent)) {
-            byChannel.set(String(login).toLowerCase(), drop);
-          }
+          const key = String(login).toLowerCase();
+          const current = byChannel.get(key);
+          // Активные (не отключённые) дропы показываем в приоритете; если остался
+          // только отключённый — показываем его со статусом «стоп», чтобы можно было вернуть.
+          const better =
+            !current ||
+            (Boolean(drop.disabled) !== Boolean(current.disabled)
+              ? !drop.disabled
+              : Number(drop.percent) > Number(current.percent));
+          if (better) byChannel.set(key, drop);
         }
       }
 
@@ -3255,6 +3262,23 @@ export const WebPanelSimulator: React.FC = () => {
                                     <span className="block md:hidden mt-0.5 text-[11px] font-normal text-slate-400 whitespace-normal break-words leading-tight">
                                       {s.game}
                                     </span>
+                                    {s.dropDetails && !s.dropDetails.isCompleted && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setDropModalLogin(s.name);
+                                        }}
+                                        className="md:hidden mt-1 inline-flex items-center gap-1 max-w-full text-[10px] font-mono font-bold text-sky-300 bg-sky-950/50 border border-sky-900/60 rounded px-1.5 py-0.5 cursor-pointer"
+                                        title="Открыть информацию о дропе"
+                                      >
+                                        <Gift className="w-3 h-3 text-sky-400 shrink-0" />
+                                        <span className="truncate">
+                                          {s.dropDetails.earnedMinutes}/{s.dropDetails.requiredMinutes}
+                                          {s.dropDetails.disabled ? " · стоп" : ""}
+                                        </span>
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </td>
@@ -3290,7 +3314,23 @@ export const WebPanelSimulator: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-3 text-center font-mono text-[11px] text-sky-300 hidden md:table-cell">
-                                {s.isOnline && s.dropsProgress && s.dropsProgress !== "—" && s.dropsProgress !== "0/120 (0%)" ? (
+                                {s.dropDetails && !s.dropDetails.isCompleted ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDropModalLogin(s.name);
+                                    }}
+                                    className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg bg-sky-950/40 hover:bg-sky-900/50 border border-sky-900/50 text-sky-300 cursor-pointer transition"
+                                    title="Открыть информацию о дропе"
+                                  >
+                                    <Gift className="w-3.5 h-3.5 text-sky-400" />
+                                    <span>{s.dropDetails.earnedMinutes}/{s.dropDetails.requiredMinutes}</span>
+                                    {s.dropDetails.disabled && (
+                                      <span className="text-[9px] text-amber-300">стоп</span>
+                                    )}
+                                  </button>
+                                ) : s.isOnline && s.dropsProgress && s.dropsProgress !== "—" && s.dropsProgress !== "0/120 (0%)" ? (
                                   <div className="flex items-center justify-center gap-1.5">
                                     <Gift className="w-3.5 h-3.5 text-sky-400" />
                                     <span>{s.dropsProgress}</span>
@@ -3595,7 +3635,7 @@ export const WebPanelSimulator: React.FC = () => {
                                                       : "Бот перестанет фармить и забирать именно этот дроп"
                                                   }
                                                 >
-                                                  {dInfo.disabled ? "▶ Возобновить фарм" : "🚫 Не фармить"}
+                                                  {dInfo.disabled ? "▶ Возобновить фарм" : "⏹ Остановить фарм"}
                                                 </button>
                                               )}
                                               {dInfo.disabled ? (
@@ -6448,6 +6488,103 @@ export const WebPanelSimulator: React.FC = () => {
       )}
 
       {/* Streamer Manual Points & Status Edit Modal */}
+      {dropModalLogin && (() => {
+        const dropStreamer = selectedAccount?.streamers.find(
+          (s) => s.name.toLowerCase() === dropModalLogin.toLowerCase(),
+        );
+        const dInfo = dropStreamer?.dropDetails;
+        if (!dropStreamer || !dInfo) return null;
+        const remaining = Math.max(0, dInfo.requiredMinutes - dInfo.earnedMinutes);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setDropModalLogin(null)}
+          >
+            <div
+              className="bg-slate-900 border border-sky-900/60 rounded-2xl max-w-md w-full p-4 sm:p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-start gap-2 border-b border-slate-800 pb-3">
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>{dInfo.disabled ? "Дроп (фарм остановлен)" : "Фарм дропа"}</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDropModalLogin(null)}
+                  className="text-slate-400 hover:text-white font-bold text-lg leading-none px-1 cursor-pointer"
+                  aria-label="Закрыть"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-400">Дроп:</span>
+                  <strong className="text-amber-300 text-right break-words">{dInfo.rewardName}</strong>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-400">Игра:</span>
+                  <strong className="text-sky-200 text-right break-words">{dInfo.gameName || "—"}</strong>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-400">Кампания:</span>
+                  <strong className="text-slate-200 text-right break-words">{dInfo.campaignName}</strong>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-400">Канал:</span>
+                  <strong className="text-slate-200 text-right break-words">{dropStreamer.name}</strong>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="flex justify-between items-center text-[11px] font-mono">
+                  <span className="text-slate-400">Прогресс:</span>
+                  <strong className="text-sky-300">
+                    {dInfo.earnedMinutes}/{dInfo.requiredMinutes} мин ({dInfo.progressPercent}%)
+                  </strong>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                  <div
+                    style={{ width: `${dInfo.progressPercent}%` }}
+                    className={`h-full rounded-full ${dInfo.disabled ? "bg-slate-600" : "bg-gradient-to-r from-sky-500 to-purple-500"}`}
+                  />
+                </div>
+                <div className="text-[10px] font-mono text-slate-400">
+                  Осталось: <strong className="text-white">{remaining} мин</strong>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setDropModalLogin(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold cursor-pointer transition"
+                >
+                  Закрыть
+                </button>
+                {dInfo.campaignId && dInfo.dropId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleToggleDropDisabled(dInfo.campaignId!, dInfo.dropId!, !dInfo.disabled)
+                    }
+                    className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition border shadow ${
+                      dInfo.disabled
+                        ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400"
+                        : "bg-rose-600 hover:bg-rose-500 text-white border-rose-400"
+                    }`}
+                  >
+                    {dInfo.disabled ? "▶ Возобновить фарм" : "⏹ Остановить фарм"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {showPointsStats && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"

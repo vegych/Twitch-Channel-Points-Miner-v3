@@ -1228,6 +1228,10 @@ bus.on('event', (event) => {
 });
 wss.on('connection', (socket) => {
   socket.send(JSON.stringify({ type: 'history', at: new Date().toISOString(), events: history }));
+  // Сразу отдаём актуальный прогресс дропов, чтобы карточки не ждали 5 минут до опроса.
+  for (const snapshot of miner.dropsSnapshots()) {
+    socket.send(JSON.stringify({ type: 'drops', at: new Date().toISOString(), ...snapshot }));
+  }
 });
 
 server.listen(PORT, HOST, () => {
