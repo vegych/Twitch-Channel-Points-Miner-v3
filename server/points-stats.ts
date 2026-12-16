@@ -301,6 +301,12 @@ export class PointsStats {
       today: this.today(event.accountId).total,
       streamPoints: this.streamPointsForChannel(event.accountId, event.login),
     });
+
+    // WATCH_STREAK — редкое и важное событие (для стриков и дневной статистики):
+    // пишем на диск сразу, не дожидаясь debounce, чтобы перезагрузка не потеряла его.
+    if (event.reason === 'WATCH_STREAK') {
+      await this.flush();
+    }
   }
 
   /** Сколько заработано за сегодня в выбранном часовом поясе. */

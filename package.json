@@ -1,7 +1,7 @@
 {
   "name": "twitch-miner-panel",
   "private": true,
-  "version": "1.6.22",
+  "version": "1.6.24",
   "type": "module",
   "description": "Twitch Channel Points Miner with AI betting, drops and a Telegram Mini App",
   "engines": {

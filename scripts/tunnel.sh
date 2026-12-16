@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Туннель для Mini App: Cloudflare quick tunnel, а если он не поднялся/не резолвится —
-# резервный SSH-туннель serveo.net (тоже HTTPS, без аккаунта).
+# резервный HTTPS-туннель tunnelmole (без аккаунта и без ограничения по времени).
 # Обновляет MINIAPP_URL в .env и кнопку Mini App в Telegram без перезапуска панели.
 set -u
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$DIR/.env"
 LOG_CF="/tmp/twitch-miner-tunnel.log"
-LOG_SERVEO="/tmp/twitch-miner-serveo.log"
+LOG_TM="/tmp/twitch-miner-tunnelmole.log"
 SERVICE="twitch-panel"
 
 publish_url() {
@@ -108,25 +108,23 @@ try_cloudflare() {
   return 1
 }
 
-try_serveo() {
-  echo "$(date -Is) запускаю резервный туннель serveo.net..."
-  : > "$LOG_SERVEO"
-  ssh -o StrictHostKeyChecking=accept-new \
-    -o UserKnownHostsFile=/root/.ssh/known_hosts \
-    -o ConnectTimeout=10 \
-    -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=3 \
-    -o ExitOnForwardFailure=yes \
-    -n -R 80:localhost:3000 serveo.net >> "$LOG_SERVEO" 2>&1 &
+try_tunnelmole() {
+  echo "$(date -Is) запускаю резервный туннель tunnelmole..."
+  : > "$LOG_TM"
+  local CMD=(tmole 3000)
+  if ! command -v tmole >/dev/null 2>&1; then
+    CMD=(npx -y tunnelmole 3000)
+  fi
+  TUNNELMOLE_TELEMETRY=0 "${CMD[@]}" >> "$LOG_TM" 2>&1 &
   local PID=$!
 
   local LAST_URL=""
-  local DEADLINE=$((SECONDS + 35))
+  local DEADLINE=$((SECONDS + 40))
   local LAST_CF_CHECK=$SECONDS
   local CF_RECHECK=${TUNNEL_CF_RECHECK_SEC:-1800}
   while kill -0 "$PID" 2>/dev/null; do
     local URL
-    URL=$(grep -aoE "https://[a-z0-9-]+\.serveousercontent\.com" "$LOG_SERVEO" | tail -1 || true)
+    URL=$(grep -aoE "https://[a-z0-9-]+\.tunnelmole\.net" "$LOG_TM" | tail -1 || true)
 
     if [ -n "$URL" ] && [ "$URL" != "$LAST_URL" ] && url_ok "$URL"; then
       publish_url "$URL"
@@ -134,7 +132,7 @@ try_serveo() {
     fi
 
     # Периодически проверяем, не починился ли Cloudflare quick tunnel:
-    # если да — возвращаемся на него, закрыв serveo-туннель.
+    # если да — возвращаемся на него, закрыв резервный туннель.
     if [ -n "$LAST_URL" ] && [ $((SECONDS - LAST_CF_CHECK)) -ge "$CF_RECHECK" ]; then
       LAST_CF_CHECK=$SECONDS
       echo "$(date -Is) проверяю доступность Cloudflare quick tunnel..."
@@ -160,7 +158,7 @@ try_serveo() {
 
 while true; do
   if ! try_cloudflare; then
-    try_serveo
+    try_tunnelmole
   fi
   sleep 3
 done

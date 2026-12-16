@@ -43,6 +43,8 @@ export class StreakStore {
     }
   }
 
+  private saveChain: Promise<void> = Promise.resolve();
+
   private scheduleSave(): void {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
@@ -52,18 +54,22 @@ export class StreakStore {
     this.saveTimer.unref?.();
   }
 
-  private async save(): Promise<void> {
-    try {
-      await fs.mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      await fs.writeFile(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      await fs.rename(tmp, this.file);
-    } catch (err) {
-      console.warn(`[streaks] не удалось сохранить ${this.file}: ${(err as Error).message}`);
-    }
+  private save(): Promise<void> {
+    const write = async () => {
+      try {
+        await fs.mkdir(path.dirname(this.file), { recursive: true });
+        const tmp = `${this.file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+        await fs.writeFile(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+        await fs.rename(tmp, this.file);
+      } catch (err) {
+        console.warn(`[streaks] не удалось сохранить ${this.file}: ${(err as Error).message}`);
+      }
+    };
+    this.saveChain = this.saveChain.then(write, write);
+    return this.saveChain;
   }
 
   private entry(accountId: string, login: string): ChannelStreak {
@@ -99,7 +105,7 @@ export class StreakStore {
       entry.awarded = true;
     }
     entry.updatedAt = Date.now();
-    this.scheduleSave();
+    void this.save();
     return { ...entry };
   }
 
@@ -128,18 +134,19 @@ export class StreakStore {
       entry.streamId = streamId;
       entry.awarded = awardedStream === true;
       entry.updatedAt = Date.now();
-      this.scheduleSave();
+      void this.save();
     } else if (!entry.streamId) {
       entry.streamId = streamId;
       entry.awarded = awardedStream === true;
       entry.updatedAt = Date.now();
-      this.scheduleSave();
-    } else if (awardedStream !== null && entry.awarded !== awardedStream) {
-      // Синхронизация по статистике WATCH_STREAK за текущий стрим
-      // (после перезапуска/ручной установки/стрима через полночь).
-      entry.awarded = awardedStream;
+      void this.save();
+    } else if (awardedStream === true && !entry.awarded) {
+      // Синхронизация по статистике WATCH_STREAK за текущий стрим.
+      // Не сбрасываем сохранённый awarded в false: событие могло не успеть
+      // записаться в points.json при внезапной перезагрузке сервера.
+      entry.awarded = true;
       entry.updatedAt = Date.now();
-      this.scheduleSave();
+      void this.save();
     }
 
     return { reset, count: entry.count };
@@ -165,7 +172,7 @@ export class StreakStore {
       entry.streamId = null;
       entry.awarded = false;
       entry.updatedAt = Date.now();
-      this.scheduleSave();
+      void this.save();
     }
 
     return { reset, count: entry.count };
@@ -189,7 +196,8 @@ export class StreakStore {
     entry.awarded = true;
     if (streamId) entry.streamId = streamId;
     entry.updatedAt = Date.now();
-    this.scheduleSave();
+    // Сохраняем сразу: при внезапном ребуте награда не должна теряться.
+    void this.save();
     return { count: entry.count, incremented: true };
   }
 
