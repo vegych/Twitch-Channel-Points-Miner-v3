@@ -225,6 +225,8 @@ export class DropsTracker {
     gameName: string;
     campaignScope: CampaignScope;
     channelLogins: string[];
+    requiredMinutes: number;
+    watchedMinutes: number;
   }> {
     const out: Array<{
       campaignId: string;
@@ -234,6 +236,8 @@ export class DropsTracker {
       gameName: string;
       campaignScope: CampaignScope;
       channelLogins: string[];
+      requiredMinutes: number;
+      watchedMinutes: number;
     }> = [];
     for (const key of this.disabledDrops) {
       const sep = key.indexOf(':');
@@ -251,6 +255,8 @@ export class DropsTracker {
         gameName: found?.gameName ?? '',
         campaignScope: found?.campaignScope ?? 'global',
         channelLogins: found?.channelLogins ?? [],
+        requiredMinutes: found?.requiredMinutes ?? 0,
+        watchedMinutes: found?.watchedMinutes ?? 0,
       });
     }
     return out;
