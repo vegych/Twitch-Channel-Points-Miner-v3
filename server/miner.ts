@@ -1600,7 +1600,7 @@ export class AccountRuntime {
             probability: finalAdvice.probability,
             model: finalAdvice.model,
           };
-          log('info', `🤖 ИИ уверен (${finalAdvice.confidence}% ≥ ${threshold}%) · «${event.title}» — ${finalAdvice.reason}. Ставим по ИИ.`, {
+          log('info', `🤖 ИИ уверен (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Ставим по ИИ.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
@@ -1608,7 +1608,7 @@ export class AccountRuntime {
         } else {
           // ИИ не уверен или просит SKIP — не пропускаем предикшн,
           // а отдаём выбор обычной стратегии (она уже посчитана выше).
-          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · «${event.title}» — ${finalAdvice.reason}. Ставим по стратегии.`, {
+          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Ставим по стратегии.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
