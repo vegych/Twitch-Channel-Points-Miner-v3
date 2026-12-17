@@ -7,6 +7,13 @@
 - **MINOR** — новые функции.
 - **PATCH** — исправления и мелкие правки.
 
+## 1.6.43 — 2026-12-17
+
+### Android package и иконка окна Windows
+- Android `namespace`/`applicationId` изменены с `ru.vegych.twitchminer` на `com.twitchminer`, Kotlin-пакеты и action переименованы. Это новая установка (старая версия с другим package id не обновится поверх — её нужно удалить).
+- Добавлены иконка приложения (`public/favicon.svg`, `icon-192.png`, `icon-512.png`) и `manifest.webmanifest` (name «Twitch Channel Points Miner v3», short_name «TCPM v3»).
+- Окно Windows в режиме Edge/Chrome `--app` теперь получает иконку TCPM в панели задач и заголовок «Twitch Channel Points Miner v3».
+
 ## 1.6.42 — 2026-12-17
 
 ### Брендинг TCPM v3 и запуск на Windows

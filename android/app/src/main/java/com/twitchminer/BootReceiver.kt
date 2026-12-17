@@ -1,4 +1,4 @@
-package ru.vegych.twitchminer
+package com.twitchminer
 
 import android.content.BroadcastReceiver
 import android.content.Context

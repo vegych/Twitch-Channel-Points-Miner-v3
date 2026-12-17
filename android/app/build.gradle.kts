@@ -85,12 +85,12 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.con
 }
 
 android {
-    namespace = "ru.vegych.twitchminer"
+    namespace = "com.twitchminer"
     compileSdk = 34
     ndkVersion = "26.1.10909125"
 
     defaultConfig {
-        applicationId = "ru.vegych.twitchminer"
+        applicationId = "com.twitchminer"
         minSdk = 26
         targetSdk = 34
         versionCode = minerVersionCode

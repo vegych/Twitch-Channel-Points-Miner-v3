@@ -1,4 +1,4 @@
-package ru.vegych.twitchminer
+package com.twitchminer
 
 import android.Manifest
 import android.annotation.SuppressLint

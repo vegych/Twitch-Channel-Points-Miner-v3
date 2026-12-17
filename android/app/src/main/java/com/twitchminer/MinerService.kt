@@ -1,4 +1,4 @@
-package ru.vegych.twitchminer
+package com.twitchminer
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -34,7 +34,7 @@ class MinerService : Service() {
         const val NOTIFICATION_ID = 1001
         const val PREFS = "miner_prefs"
         const val KEY_ASSET_VERSION = "asset_version"
-        const val ACTION_RESTART = "ru.vegych.twitchminer.action.RESTART"
+        const val ACTION_RESTART = "com.twitchminer.action.RESTART"
 
         @Volatile
         private var nodeStarted = false

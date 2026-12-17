@@ -1,4 +1,4 @@
-package ru.vegych.twitchminer
+package com.twitchminer
 
 import android.app.Application
 import java.io.File
