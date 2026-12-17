@@ -1211,26 +1211,46 @@ if (process.env.NODE_ENV !== 'production') {
 
 const server = http.createServer(app);
 
-const wss = new WebSocketServer({
-  server,
-  path: '/ws',
-  // Локально — без пароля. Удалённо — только с сессией Mini App/пароля.
-  verifyClient: (info, done) => {
-    if (isLocalRequest(info.req.socket, info.req.headers as Record<string, unknown>)) {
-      done(true);
+const wss = new WebSocketServer({ noServer: true });
+
+/**
+ * Подключает WebSocket /ws к HTTP- и HTTPS-серверу.
+ * Раньше wss был привязан только к локальному HTTP (127.0.0.1:3000), поэтому
+ * при открытии панели по прямому HTTPS (порт 8443) клиент получал 200 вместо
+ * upgrade и живой лог показывал DISCONNECTED.
+ */
+function attachWebSocket(target: http.Server | https.Server): void {
+  target.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(req.url ?? '', 'http://localhost').pathname;
+    } catch {
+      pathname = '';
+    }
+    if (pathname !== '/ws') {
+      socket.destroy();
       return;
     }
-    if (localOnly) {
-      done(false, 403, 'Локальный доступ');
-      return;
+    // Локально — без пароля. Удалённо — только с сессией Mini App/пароля.
+    if (!isLocalRequest(req.socket, req.headers as Record<string, unknown>)) {
+      if (localOnly) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (!sessionInfo(req.headers.cookie)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
     }
-    if (sessionInfo(info.req.headers.cookie)) {
-      done(true);
-      return;
-    }
-    done(false, 401, 'Требуется авторизация');
-  },
-});
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+}
+attachWebSocket(server);
+
 bus.on('event', (event) => {
   const payload = JSON.stringify(event);
   for (const client of wss.clients) {
@@ -1285,14 +1305,14 @@ async function bootstrap(): Promise<void> {
   const HTTPS_HOST = process.env.HTTPS_HOST || HOST;
   if (process.env.USE_HTTPS === 'true') {
     try {
-      https
-        .createServer(
-          { key: fs.readFileSync(ssl.keyPath), cert: fs.readFileSync(ssl.certPath) },
-          app,
-        )
-        .listen(HTTPS_PORT, HTTPS_HOST, () =>
-          console.log(`🔒 HTTPS: https://${HTTPS_HOST}:${HTTPS_PORT}`),
-        );
+      const httpsServer = https.createServer(
+        { key: fs.readFileSync(ssl.keyPath), cert: fs.readFileSync(ssl.certPath) },
+        app,
+      );
+      attachWebSocket(httpsServer);
+      httpsServer.listen(HTTPS_PORT, HTTPS_HOST, () =>
+        console.log(`🔒 HTTPS: https://${HTTPS_HOST}:${HTTPS_PORT}`),
+      );
     } catch (err) {
       log('warn', `HTTPS не поднялся: ${errorMessage(err)}`);
     }
