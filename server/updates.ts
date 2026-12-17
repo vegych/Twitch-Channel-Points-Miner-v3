@@ -11,7 +11,7 @@ import path from 'node:path';
 import { log } from './bus';
 import { fetchWithProxy } from './proxy';
 
-const REPO = 'vegych/twitch-miner-panel';
+const REPO = 'vegych/Twitch-Channel-Points-Miner-v3';
 const RELEASES_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -107,7 +107,7 @@ async function fetchLatestRelease(chain: Array<string | null> = []): Promise<{
   const init: RequestInit = {
     headers: {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'twitch-miner-panel',
+      'User-Agent': 'TCPM-v3',
     },
     signal: AbortSignal.timeout(20_000),
   };

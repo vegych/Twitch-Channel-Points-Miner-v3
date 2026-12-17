@@ -53,7 +53,7 @@ int start_redirecting_stdout_stderr() {
 }
 
 extern "C" jint JNICALL
-Java_ru_vegych_twitchminer_MinerService_startNodeWithArguments(
+Java_com_twitchminer_MinerService_startNodeWithArguments(
         JNIEnv *env,
         jobject /* this */,
         jobjectArray arguments) {
