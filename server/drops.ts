@@ -62,6 +62,12 @@ export interface DropsTrackerOptions {
   }) => { farming: boolean; channel: string | null };
 }
 
+/**
+ * Синтетический dropId для кампаний, которые Twitch отдаёт в прогрессе каналов,
+ * но ещё не включает в inventory. Позволяет показывать и отключать их целиком.
+ */
+const PLAN_CAMPAIGN_DROP_ID = '__campaign__';
+
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
 const MAX_CHANNEL_LOOKUPS_PER_REFRESH = 20;
 /** Прогресс меняется минутами, поэтому кеш короткий — иначе каналы «отстают». */
@@ -307,6 +313,8 @@ export class DropsTracker {
     for (const entry of this.channelCampaigns.values()) {
       for (const campaign of entry.campaigns) {
         if (!campaign.watchable || campaign.remainingMinutes <= 0) continue;
+        // Кампания отключена целиком (в т.ч. если её ещё нет в inventory).
+        if (this.disabledDrops.has(this.dropKey(campaign.campaignId, PLAN_CAMPAIGN_DROP_ID))) continue;
         if (this.campaignWatchable.get(campaign.campaignId) === false) continue;
         // Кампания закончилась или ещё не началась — слот ей не отдаём.
         const now = Date.now();
@@ -502,6 +510,67 @@ export class DropsTracker {
           dropEvent: 'DROP_ENDING',
         });
       }
+    }
+
+    // Кампании, которые уже видны в прогрессе живых каналов (watch-plan), но ещё
+    // не пришли в inventory: показываем как один общий дроп кампании, чтобы их
+    // было видно под стримером и можно было отключить/возобновить.
+    const knownCampaignIds = new Set(result.map((drop) => drop.campaignId));
+    const nowMs = Date.now();
+    const planOnly = new Map<
+      string,
+      { progress: ChannelCampaignProgress; logins: Set<string> }
+    >();
+    for (const channel of liveChannels) {
+      const entry = this.channelCampaigns.get(channel.channelId);
+      if (!entry) continue;
+      for (const campaign of entry.campaigns) {
+        if (!campaign.campaignId || knownCampaignIds.has(campaign.campaignId)) continue;
+        if (!campaign.watchable || campaign.remainingMinutes <= 0) continue;
+        if (campaign.endsAt !== null && campaign.endsAt <= nowMs) continue;
+        if (campaign.startsAt !== null && campaign.startsAt > nowMs) continue;
+        const existing = planOnly.get(campaign.campaignId);
+        if (!existing) {
+          planOnly.set(campaign.campaignId, {
+            progress: campaign,
+            logins: new Set([entry.login]),
+          });
+        } else {
+          existing.logins.add(entry.login);
+          if (campaign.remainingMinutes < existing.progress.remainingMinutes) {
+            existing.progress = campaign;
+          }
+        }
+      }
+    }
+    for (const [campaignId, { progress, logins }] of planOnly) {
+      const required = Number(progress.requiredMinutes) || 0;
+      const watched = Number(progress.watchedMinutes) || 0;
+      const remaining = Number(progress.remainingMinutes) || 0;
+      const total = required > 0 ? required : watched + remaining;
+      const percent = total > 0 ? Math.min(100, Math.round((watched / total) * 100)) : 0;
+      const name = progress.campaignName || campaignId;
+      const drop: DropProgress = {
+        campaignId,
+        campaignName: name,
+        dropId: PLAN_CAMPAIGN_DROP_ID,
+        name,
+        benefit: name,
+        requiredMinutes: total,
+        watchedMinutes: watched,
+        percent,
+        isClaimed: false,
+        isClaimable: false,
+        dropInstanceId: null,
+        channelLogins: [...logins],
+        gameName: progress.gameName,
+        twitchReward: false,
+        disabled: this.isDropDisabled(campaignId, PLAN_CAMPAIGN_DROP_ID),
+        farming: false,
+        farmingChannel: null,
+      };
+      this.applyFarming(drop);
+      result.push(drop);
     }
 
     if (result.length) {
