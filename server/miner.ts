@@ -769,6 +769,8 @@ export class AccountRuntime {
     name: string;
     campaignName: string;
     gameName: string;
+    campaignScope: 'global' | 'channel';
+    channelLogins: string[];
   }> {
     return this.drops.disabledList();
   }

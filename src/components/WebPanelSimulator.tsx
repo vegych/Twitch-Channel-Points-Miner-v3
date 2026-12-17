@@ -734,7 +734,15 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
   const [disabledDropsList, setDisabledDropsList] = useState<
-    Array<{ campaignId: string; dropId: string; name: string; campaignName: string; gameName?: string }>
+    Array<{
+      campaignId: string;
+      dropId: string;
+      name: string;
+      campaignName: string;
+      gameName?: string;
+      campaignScope?: "global" | "channel";
+      channelLogins?: string[];
+    }>
   >([]);
   const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
   /** Срез дропов по аккаунтам (WS + опрос) для строки фарма под стримером и меню управления. */
@@ -3447,6 +3455,14 @@ export const WebPanelSimulator: React.FC = () => {
                                       const earned = Number(drop.watchedMinutes) || 0;
                                       const percent = Math.max(0, Math.min(100, Number(drop.percent) || 0));
                                       const remaining = Math.max(0, total - earned);
+                                      const isChannelScoped = drop.campaignScope === "channel";
+                                      const scopeChannels = (
+                                        Array.isArray(drop.channelLogins) && drop.channelLogins.length
+                                          ? drop.channelLogins
+                                          : [drop.farmingChannel || s.name]
+                                      )
+                                        .filter(Boolean)
+                                        .join(", ");
                                       return (
                                         <button
                                           key={`${drop.campaignId}:${drop.dropId}`}
@@ -3466,14 +3482,18 @@ export const WebPanelSimulator: React.FC = () => {
                                               🎁 {earned}/{total} · осталось {remaining} мин
                                             </span>
                                           </div>
-                                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-mono text-slate-400">
                                             <span className="truncate">
                                               {drop.gameName || "—"}
                                               {drop.campaignName && drop.campaignName !== drop.name
                                                 ? ` · ${drop.campaignName}`
                                                 : ""}
                                             </span>
-                                            <span className="text-sky-400 shrink-0">фарм идёт</span>
+                                            <span className={`shrink-0 ${isChannelScoped ? "text-amber-300" : "text-emerald-300"}`}>
+                                              {isChannelScoped
+                                                ? `📺 Только для ${scopeChannels}`
+                                                : "🌍 Глобальная кампания"}
+                                            </span>
                                           </div>
                                           <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
                                             <div
@@ -3716,6 +3736,14 @@ export const WebPanelSimulator: React.FC = () => {
                           {item.gameName && <span className="text-sky-300"> · {item.gameName}</span>}
                           {item.campaignName && item.campaignName !== item.name && (
                             <span className="text-slate-500"> · {item.campaignName}</span>
+                          )}
+                          {item.campaignScope === "channel" ? (
+                            <span className="text-amber-300">
+                              {" "}
+                              · 📺 Только для {(item.channelLogins ?? []).filter(Boolean).join(", ") || "канала"}
+                            </span>
+                          ) : (
+                            <span className="text-emerald-300"> · 🌍 Глобальная кампания</span>
                           )}
                         </span>
                         <button
@@ -6643,6 +6671,18 @@ export const WebPanelSimulator: React.FC = () => {
                 <div className="flex justify-between gap-3">
                   <span className="text-slate-400">Канал:</span>
                   <strong className="text-slate-200 text-right break-words">{channels || "—"}</strong>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-400">Тип кампании:</span>
+                  <strong
+                    className={`text-right break-words ${
+                      drop.campaignScope === "channel" ? "text-amber-300" : "text-emerald-300"
+                    }`}
+                  >
+                    {drop.campaignScope === "channel"
+                      ? `📺 Только для ${channels || drop.farmingChannel || "канала"}`
+                      : "🌍 Глобальная кампания"}
+                  </strong>
                 </div>
               </div>
 

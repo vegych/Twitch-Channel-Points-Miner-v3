@@ -18,6 +18,13 @@ import { t, normalizeLanguage, type Language } from './i18n';
 
 type ClaimState = 'success' | 'not-connected' | 'failed';
 
+/** Глобальная кампания (для всех каналов/игры) или дроп только для канала стримера. */
+export type CampaignScope = 'global' | 'channel';
+
+function campaignScope(brandName: unknown): CampaignScope {
+  return /creator_led/i.test(String(brandName ?? '')) ? 'channel' : 'global';
+}
+
 export interface DropProgress {
   campaignId: string;
   campaignName: string;
@@ -38,6 +45,8 @@ export interface DropProgress {
   twitchReward: boolean;
   /** Фарм этого дропа отключён вручную (индивидуально для дропа, не кампании/игры). */
   disabled: boolean;
+  /** Тип кампании: global — глобальная, channel — только для канала стримера. */
+  campaignScope: CampaignScope;
   /** Дроп реально фармится сейчас (включён, не завершён и его канал в слотах просмотра). */
   farming: boolean;
   /** Канал, через который реально идёт фарм (логин), или null. */
@@ -214,6 +223,8 @@ export class DropsTracker {
     name: string;
     campaignName: string;
     gameName: string;
+    campaignScope: CampaignScope;
+    channelLogins: string[];
   }> {
     const out: Array<{
       campaignId: string;
@@ -221,6 +232,8 @@ export class DropsTracker {
       name: string;
       campaignName: string;
       gameName: string;
+      campaignScope: CampaignScope;
+      channelLogins: string[];
     }> = [];
     for (const key of this.disabledDrops) {
       const sep = key.indexOf(':');
@@ -236,6 +249,8 @@ export class DropsTracker {
         name: found?.name ?? dropId,
         campaignName: found?.campaignName ?? campaignId,
         gameName: found?.gameName ?? '',
+        campaignScope: found?.campaignScope ?? 'global',
+        channelLogins: found?.channelLogins ?? [],
       });
     }
     return out;
@@ -468,6 +483,7 @@ export class DropsTracker {
           gameName,
           twitchReward,
           disabled,
+          campaignScope: campaignScope(campaign?.brandName),
           farming: false,
           farmingChannel: null,
         };
@@ -566,6 +582,7 @@ export class DropsTracker {
         gameName: progress.gameName,
         twitchReward: false,
         disabled: this.isDropDisabled(campaignId, PLAN_CAMPAIGN_DROP_ID),
+        campaignScope: campaignScope(progress.brandName),
         farming: false,
         farmingChannel: null,
       };
@@ -619,7 +636,9 @@ export class DropsTracker {
   private describeWhere(progress: DropProgress): string {
     const pinned = this.options.getPinnedChannel?.(progress.campaignId);
     const channel = String(pinned ?? progress.channelLogins[0] ?? '').trim();
-    return [progress.gameName, channel].filter(Boolean).join(' • ');
+    const scopeLabel =
+      progress.campaignScope === 'channel' ? 'только этот канал' : 'глобальная кампания';
+    return [progress.gameName, channel, scopeLabel].filter(Boolean).join(' • ');
   }
 
   private async claim(gql: TwitchGql, progress: DropProgress): Promise<void> {

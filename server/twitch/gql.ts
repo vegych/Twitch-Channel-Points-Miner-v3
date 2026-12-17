@@ -46,6 +46,8 @@ export interface ClaimDropResult {
 export interface ChannelCampaignProgress {
   campaignId: string;
   campaignName: string;
+  /** Бренд кампании Twitch: CREATOR_LED_BADGE_CAMPAIGN — дроп только для канала стримера. */
+  brandName: string | null;
   gameId: string | null;
   gameName: string | null;
   /** Есть группа наград, которую можно прокачать просмотром. */
@@ -458,6 +460,7 @@ export class TwitchGql {
         return {
           campaignId: String(campaign?.id ?? ''),
           campaignName: String(campaign?.name ?? ''),
+          brandName: campaign?.brandName ? String(campaign.brandName) : null,
           gameId: campaign?.game?.id ? String(campaign.game.id) : null,
           gameName: campaign?.game?.name ?? null,
           watchable: watchGroups.length > 0,
