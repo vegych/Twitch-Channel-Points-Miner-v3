@@ -3579,9 +3579,11 @@ export const WebPanelSimulator: React.FC = () => {
                                                 : ""}
                                             </span>
                                             <span className={`shrink-0 ${isChannelScoped ? "text-amber-300" : "text-emerald-300"}`}>
-                                              {isChannelScoped
-                                                ? `📺 Только для ${scopeChannels}`
-                                                : "🌍 Глобальная кампания"}
+                                              {isChannelScoped ? (
+                                                <>📺 Только для {scopeChannels}</>
+                                              ) : (
+                                                "🌍 Глобальная кампания"
+                                              )}
                                             </span>
                                           </div>
                                           <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
@@ -6803,9 +6805,11 @@ export const WebPanelSimulator: React.FC = () => {
                       drop.campaignScope === "channel" ? "text-amber-300" : "text-emerald-300"
                     }`}
                   >
-                    {drop.campaignScope === "channel"
-                      ? `📺 Только для ${channels || drop.farmingChannel || "канала"}`
-                      : "🌍 Глобальная кампания"}
+                    {drop.campaignScope === "channel" ? (
+                      <>📺 Только для {channels || drop.farmingChannel || "канала"}</>
+                    ) : (
+                      "🌍 Глобальная кампания"
+                    )}
                   </strong>
                 </div>
               </div>
