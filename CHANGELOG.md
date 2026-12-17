@@ -7,6 +7,14 @@
 - **MINOR** — новые функции.
 - **PATCH** — исправления и мелкие правки.
 
+## 1.6.42 — 2026-12-17
+
+### Брендинг TCPM v3 и запуск на Windows
+- Полное название: **Twitch Channel Points Miner v3**, короткое: **TCPM v3** — в заголовке панели, футере, экране входа, Telegram-боте и Android-приложении (pp_name = TCPM v3).
+- Репозиторий переименован в `Twitch-Channel-Points-Miner-v3`.
+- Windows-сборка: `TCPM-v3.exe` в `TCPM-v3-windows-x64.zip`; Android APK: `TCPM-v3-android-<версия>.apk`; Linux архив: `TCPM-v3-linux-x64.tar.gz`.
+- На Windows панель запускается как отдельное окно-приложение через Edge/Chrome `--app` с отдельным профилем (`%LOCALAPPDATA%\TCPM-v3\window-profile`), без вкладок и адресной строки; если Edge/Chrome не найдены — открывается браузер по умолчанию. По умолчанию автооткрытие на Windows включено (`OPEN_BROWSER=false` отключает).
+
 ## 1.6.41 — 2026-12-17
 
 ### Компактный интерфейс каналов

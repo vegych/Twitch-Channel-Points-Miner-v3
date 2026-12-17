@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Twitch Miner</string>
+    <string name="app_name">TCPM v3</string>
     <string name="notification_channel_name">Фарм</string>
     <string name="notification_channel_description">Уведомление о работе майнера</string>
-    <string name="notification_title">Twitch Miner</string>
+    <string name="notification_title">TCPM v3</string>
     <string name="notification_text">Фарм работает в фоне</string>
 </resources>

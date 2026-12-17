@@ -1,4 +1,4 @@
-# Twitch Miner Panel
+# Twitch Channel Points Miner v3 (TCPM v3)
 
 Self-hosted Twitch Channel Points miner with a local web panel, AI-powered predictions, automatic drops, raids and watch streaks.
 
@@ -31,7 +31,7 @@ This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mini
 
 ```bash
 mkdir -p twitch-miner
-tar -xzf twitch-miner-linux-x64.tar.gz -C twitch-miner
+tar -xzf TCPM-v3-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
 sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
 ```
@@ -73,14 +73,14 @@ systemctl stop twitch-miner
 
 ## Windows quick start
 
-1. Unpack `twitch-miner-windows-x64.zip`.
+1. Unpack `TCPM-v3-windows-x64.zip`.
 2. Copy `.env.example` to `.env`. For the local interface:
    ```ini
    OPEN_BROWSER=true
    PANEL_LOCAL_ONLY=true
    ```
    For Telegram logs, fill in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. Run `twitch-miner.exe`. With `OPEN_BROWSER=true` the browser opens automatically.
+3. Run `TCPM-v3.exe`. On Windows the panel opens automatically as a standalone app window (Edge/Chrome `--app` mode, separate profile); if neither is found it falls back to the default browser. `OPEN_BROWSER=false` disables auto-open.
 
 Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. The panel listens on `http://127.0.0.1:3000` only by default.
 
@@ -149,8 +149,8 @@ The panel uses Twitch device flow:
 ```bash
 npm install
 npm run build          # dist/ + server.mjs + server.cjs
-npm run build:linux    # release/twitch-miner-linux-x64.tar.gz
-npm run build:windows  # release/twitch-miner-windows-x64.zip
+npm run build:linux    # release/TCPM-v3-linux-x64.tar.gz
+npm run build:windows  # release/TCPM-v3-windows-x64.zip
 ```
 
 Requirements for building: Node.js 20.19+ (or 22.12+), npm, `tar`.

@@ -1,4 +1,4 @@
-# Twitch Miner Panel
+# Twitch Channel Points Miner v3 (TCPM v3)
 
 Самостоятельно размещаемый майнер очков Twitch с локальной панелью, ИИ-ставками, автодропсами, рейдами и стриками.
 
@@ -31,7 +31,7 @@
 
 ```bash
 mkdir -p twitch-miner
-tar -xzf twitch-miner-linux-x64.tar.gz -C twitch-miner
+tar -xzf TCPM-v3-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
 sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
 ```
@@ -73,14 +73,14 @@ systemctl stop twitch-miner
 
 ## Быстрый старт на Windows
 
-1. Распакуйте `twitch-miner-windows-x64.zip`.
+1. Распакуйте `TCPM-v3-windows-x64.zip`.
 2. Скопируйте `.env.example` в `.env`. Для локального интерфейса:
    ```ini
    OPEN_BROWSER=true
    PANEL_LOCAL_ONLY=true
    ```
    Для Telegram-логов заполните `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`.
-3. Запустите `twitch-miner.exe`. При `OPEN_BROWSER=true` браузер откроется сам.
+3. Запустите `TCPM-v3.exe`. На Windows панель автоматически откроется отдельным окном-приложением (Edge/Chrome в режиме `--app`, отдельный профиль); если их нет — откроется браузер по умолчанию. `OPEN_BROWSER=false` отключает автооткрытие.
 
 Данные (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) хранятся в папке с исполняемым файлом. Панель по умолчанию слушает только `http://127.0.0.1:3000`.
 
@@ -149,8 +149,8 @@ MINIAPP_URL=https://ваш-туннель
 ```bash
 npm install
 npm run build          # dist/ + server.mjs + server.cjs
-npm run build:linux    # release/twitch-miner-linux-x64.tar.gz
-npm run build:windows  # release/twitch-miner-windows-x64.zip
+npm run build:linux    # release/TCPM-v3-linux-x64.tar.gz
+npm run build:windows  # release/TCPM-v3-windows-x64.zip
 ```
 
 Для сборки нужны Node.js 20.19+ (или 22.12+), npm, `tar`.

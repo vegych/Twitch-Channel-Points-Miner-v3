@@ -75,6 +75,6 @@ if (!fs.existsSync(apk)) {
 
 const outDir = path.join(root, 'release');
 fs.mkdirSync(outDir, { recursive: true });
-const out = path.join(outDir, `twitch-miner-android-${version}${release ? '' : '-debug'}.apk`);
+const out = path.join(outDir, `TCPM-v3-android-${version}${release ? '' : '-debug'}.apk`);
 fs.copyFileSync(apk, out);
 console.log(`[android] готово: ${out} (${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB)`);

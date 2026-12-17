@@ -1268,17 +1268,59 @@ wss.on('connection', (socket) => {
 server.listen(PORT, HOST, () => {
   console.log(`🚀 Панель: http://${HOST}:${PORT}`);
   console.log(`   ИИ: ${advisor.enabled ? advisor.modelName : 'не настроен (GEMINI_API_KEY / AI_BASE_URL)'}`);
-  if (process.env.OPEN_BROWSER === 'true') {
-    // Локальный интерфейс: открываем браузер после старта сервера.
+  const openBrowserSetting = process.env.OPEN_BROWSER;
+  // На Windows локальный exe по умолчанию открывает панель в отдельном
+  // окне-приложении (Edge/Chrome --app), если OPEN_BROWSER явно не false.
+  const shouldOpenLocalUi =
+    openBrowserSetting === 'true' ||
+    (process.platform === 'win32' && openBrowserSetting !== 'false');
+  if (shouldOpenLocalUi) {
     setTimeout(() => openLocalBrowser(`http://127.0.0.1:${PORT}`), 1500).unref?.();
   }
   void bootstrap();
 });
 
-/** Открыть локальный интерфейс в браузере по умолчанию. */
+/** Открыть локальный интерфейс как окно-приложение (Windows: Edge/Chrome --app). */
 function openLocalBrowser(url: string): void {
   try {
     if (process.platform === 'win32') {
+      const env = process.env;
+      const candidates = [
+        env['PROGRAMFILES(X86)'] && path.join(env['PROGRAMFILES(X86)']!, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        env.PROGRAMFILES && path.join(env.PROGRAMFILES, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        env['PROGRAMFILES(X86)'] && path.join(env['PROGRAMFILES(X86)']!, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        env.PROGRAMFILES && path.join(env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ].filter((candidate): candidate is string => Boolean(candidate));
+      const appBrowser = candidates.find((candidate) => fs.existsSync(candidate));
+      if (appBrowser) {
+        // Отдельный профиль приложения: своя сессия, настройки и окно без вкладок/адресной строки.
+        const profileDir = path.join(
+          env.LOCALAPPDATA || path.join(process.cwd(), '.tcpm-v3'),
+          'TCPM-v3',
+          'window-profile',
+        );
+        try {
+          fs.mkdirSync(profileDir, { recursive: true });
+        } catch {}
+        try {
+          spawn(
+            appBrowser,
+            [
+              `--app=${url}`,
+              `--user-data-dir=${profileDir}`,
+              '--window-size=1280,860',
+              '--no-first-run',
+              '--no-default-browser-check',
+            ],
+            { detached: true, stdio: 'ignore', windowsHide: false },
+          ).unref();
+          return;
+        } catch {
+          // если не удалось запустить окно-приложение — откроем браузер по умолчанию
+        }
+      }
       spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();

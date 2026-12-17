@@ -181,7 +181,7 @@ export class TelegramBot {
       case '/start':
         await this.send(
           chatId,
-          `<b>Twitch Miner</b>\n\n${t(this.lang(), 'bot.start')}`,
+          `<b>TCPM v3</b> — Twitch Channel Points Miner v3\n\n${t(this.lang(), 'bot.start')}`,
           this.panelKeyboard(),
         );
         return;

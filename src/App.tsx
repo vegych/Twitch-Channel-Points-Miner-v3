@@ -73,7 +73,7 @@ export default function App() {
 
           {/* Minimal Footer */}
           <footer className="border-t border-slate-900 py-4 bg-[#080b13] text-center text-xs text-slate-500">
-            <p>Twitch Channel Points Miner v2 Web Control Panel & Telegram Bot</p>
+            <p>Twitch Channel Points Miner v3 (TCPM v3) Web Control Panel & Telegram Bot</p>
           </footer>
         </div>
       </LoginGate>

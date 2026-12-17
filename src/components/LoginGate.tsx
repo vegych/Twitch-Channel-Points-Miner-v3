@@ -104,7 +104,8 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
         className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl"
       >
         <div className="space-y-1">
-          <h1 className="text-lg font-bold text-white">Twitch Miner</h1>
+          <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-purple-300">Twitch Channel Points Miner v3</p>
+          <h1 className="text-lg font-bold text-white">TCPM v3</h1>
           <p className="text-xs text-slate-400">Пароль панели (PANEL_PASSWORD)</p>
         </div>
 
