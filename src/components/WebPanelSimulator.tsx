@@ -74,6 +74,8 @@ interface StreamerItem {
   followedAt?: string;
   game: string;
   isOnline: boolean;
+  /** Количество зрителей на стриме (0 для оффлайна). */
+  viewers?: number;
   points: number;
   pointsToday: number;
   streakDays: number;
@@ -250,6 +252,45 @@ export function sortStreamers(streamers: StreamerItem[]): StreamerItem[] {
     // 2. Alphabetical sorting A-Z / А-Я within the same group
     return a.name.localeCompare(b.name, "ru", { sensitivity: "base", numeric: true });
   });
+}
+
+export type ChannelSortMode =
+  | "ALPHA_ASC"
+  | "ALPHA_DESC"
+  | "VIEWERS_DESC"
+  | "VIEWERS_ASC"
+  | "POINTS_DESC"
+  | "POINTS_ASC";
+
+/**
+ * Сортировка каналов для отображения: онлайн — по выбранному режиму,
+ * оффлайн — всегда по алфавиту A→Z и отдельной группой.
+ */
+export function splitAndSortStreamers(
+  streamers: StreamerItem[],
+  mode: ChannelSortMode,
+): { online: StreamerItem[]; offline: StreamerItem[] } {
+  const byName = (a: StreamerItem, b: StreamerItem) =>
+    a.name.localeCompare(b.name, "ru", { sensitivity: "base", numeric: true });
+  const online = streamers.filter((s) => s.isOnline).sort((a, b) => {
+    switch (mode) {
+      case "ALPHA_DESC":
+        return byName(b, a);
+      case "VIEWERS_DESC":
+        return (Number(b.viewers) || 0) - (Number(a.viewers) || 0) || byName(a, b);
+      case "VIEWERS_ASC":
+        return (Number(a.viewers) || 0) - (Number(b.viewers) || 0) || byName(a, b);
+      case "POINTS_DESC":
+        return (b.points || 0) - (a.points || 0) || byName(a, b);
+      case "POINTS_ASC":
+        return (a.points || 0) - (b.points || 0) || byName(a, b);
+      case "ALPHA_ASC":
+      default:
+        return byName(a, b);
+    }
+  });
+  const offline = streamers.filter((s) => !s.isOnline).sort(byName);
+  return { online, offline };
 }
 
 export function sanitizeAndSortAccount(acc: TwitchAccount): TwitchAccount {
@@ -747,6 +788,28 @@ export const WebPanelSimulator: React.FC = () => {
     }>
   >([]);
   const [disabledDropsRefreshToken, setDisabledDropsRefreshToken] = useState<number>(0);
+  /** Раскрыт ли список отключённых дропов. */
+  const [showDisabledDrops, setShowDisabledDrops] = useState<boolean>(false);
+  /** Сортировка активных каналов (оффлайн всегда по алфавиту). */
+  const [channelSortMode, setChannelSortMode] = useState<ChannelSortMode>(() => {
+    try {
+      const saved = localStorage.getItem("twitch_miner_channel_sort");
+      const allowed: ChannelSortMode[] = [
+        "ALPHA_ASC",
+        "ALPHA_DESC",
+        "VIEWERS_DESC",
+        "VIEWERS_ASC",
+        "POINTS_DESC",
+        "POINTS_ASC",
+      ];
+      if (saved && allowed.includes(saved as ChannelSortMode)) return saved as ChannelSortMode;
+    } catch {}
+    return "ALPHA_ASC";
+  });
+  /** Поиск по имени стримера / категории. */
+  const [channelSearch, setChannelSearch] = useState<string>("");
+  /** Раскрыты ли оффлайн-каналы (по умолчанию скрыты). */
+  const [showOfflineChannels, setShowOfflineChannels] = useState<boolean>(false);
   /** Срез дропов по аккаунтам (WS + опрос) для строки фарма под стримером и меню управления. */
   const [dropsByAccount, setDropsByAccount] = useState<Record<string, any[]>>({});
   const [dropModalTarget, setDropModalTarget] = useState<{ campaignId: string; dropId: string } | null>(null);
@@ -2049,6 +2112,7 @@ export const WebPanelSimulator: React.FC = () => {
                     points: newPoints,
                     streakDays: newStreakDays,
                     avatarUrl: newAvatarUrl,
+                    viewers: isOnline ? Number(statusInfo.viewers ?? 0) : 0,
                     status: (acc.status === "running" && isOnline ? "mining" : "idle") as any,
                   };
                 }
@@ -2203,6 +2267,12 @@ export const WebPanelSimulator: React.FC = () => {
                       typeof payload.streamPoints === "number"
                         ? Math.max(0, payload.streamPoints)
                         : s.pointsToday,
+                    viewers:
+                      typeof payload.viewers === "number"
+                        ? payload.viewers
+                        : payload.isOnline
+                          ? s.viewers ?? 0
+                          : 0,
                   }
                 : s,
             ),
@@ -3047,106 +3117,59 @@ export const WebPanelSimulator: React.FC = () => {
 
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
               <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  <div>
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <h4 className="font-bold text-white text-sm flex items-center gap-2">
                       <Tv className="w-4 h-4 text-purple-400" />
                       <span>Отслеживаемые каналы аккаунта ({selectedAccount.username})</span>
                     </h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Сортировка: <strong className="text-emerald-400">🟢 Активные каналы всегда сверху (по алфавиту A-Z)</strong> ➔ <strong className="text-slate-300">⚪ Оффлайн каналы всегда снизу (по алфавиту A-Z)</strong>.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center lg:justify-end">
- 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("settings");
-                        setActiveSettingsSection("blacklist");
-                      }}
-                      className="justify-center whitespace-nowrap px-2.5 py-1.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 font-mono text-[11px] font-bold border border-rose-800/50 flex items-center gap-1.5 cursor-pointer transition"
-                      title="Перейти к управлению Черным Списком"
-                    >
-                      <Ban className="w-3.5 h-3.5 text-rose-400" />
-                      <span>ЧС: {blacklist.length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleCheckLiveStreams();
-                        notifyHotReload("⚡ Запрошены актуальные поинты и онлайн-статусы с Twitch!");
-                      }}
-                      disabled={isCheckingLiveStreams}
-                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
-                      title="Немедленно обновить балансы очков, серии просмотров и онлайн всех каналов"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isCheckingLiveStreams ? "animate-spin" : ""}`} />
-                      <span>{isCheckingLiveStreams ? "Обновление..." : "Обновить поинты"}</span>
-                    </button>
-
                     <button
                       type="button"
                       onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
                       disabled={isSyncingFollows}
-                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition"
+                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
                       title="Сделать запрос к Twitch API и получить каналы ваших подписок"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFollows ? "animate-spin" : ""}`} />
                       <span>{isSyncingFollows ? "Опрос Twitch..." : "Синхронизировать"}</span>
                     </button>
+                  </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSyncFollowsStatus(null);
-                        setShowFollowsSyncModal(true);
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        placeholder="Поиск стримера..."
+                        value={channelSearch}
+                        onChange={(e) => setChannelSearch(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 font-mono"
+                      />
+                    </div>
+                    <select
+                      value={channelSortMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as ChannelSortMode;
+                        setChannelSortMode(mode);
+                        try {
+                          localStorage.setItem("twitch_miner_channel_sort", mode);
+                        } catch {}
                       }}
-                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-purple-800/40 transition"
-                      title="Ввести или обновить список своих подписок вручную"
+                      className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-purple-300 font-mono font-bold focus:outline-none focus:border-purple-500 sm:max-w-[260px]"
+                      title="Сортировка активных (онлайн) каналов"
                     >
-                      <FileCode2 className="w-3.5 h-3.5 text-purple-400" />
-                      <span>Указать подписки</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Quick Add Streamer Bar with Blacklist Protection */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Tv className="w-4 h-4 text-purple-400 shrink-0" />
-                    <input
-                      type="text"
-                      placeholder="Канал Twitch, например streamer"
-                      value={quickStreamerInput}
-                      onChange={(e) => setQuickStreamerInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && quickStreamerInput.trim()) {
-                          handleQuickAddStreamer(quickStreamerInput.trim());
-                        }
-                      }}
-                      className="bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 flex-1 min-w-0 font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (quickStreamerInput.trim()) {
-                          handleQuickAddStreamer(quickStreamerInput.trim());
-                        }
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition shrink-0 whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Добавить</span>
-                    </button>
+                      <option value="ALPHA_ASC">🔤 Онлайн: по алфавиту A → Z</option>
+                      <option value="ALPHA_DESC">🔤 Онлайн: по алфавиту Z → A</option>
+                      <option value="VIEWERS_DESC">👀 Онлайн: по зрителям (больше → меньше)</option>
+                      <option value="VIEWERS_ASC">👀 Онлайн: по зрителям (меньше → больше)</option>
+                      <option value="POINTS_DESC">💰 Онлайн: по поинтам (больше → меньше)</option>
+                      <option value="POINTS_ASC">💰 Онлайн: по поинтам (меньше → больше)</option>
+                    </select>
                   </div>
 
-                  <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                    <span>Активно каналов:</span>
-                    <strong className="text-white font-bold">{selectedAccount.streamers.length}</strong>
-                  </div>
+                  <p className="text-[10px] text-slate-500 font-mono">
+                    ⚪ Оффлайн-каналы всегда по алфавиту A→Z и скрыты — нажми на строку «Оффлайн-каналы», чтобы раскрыть.
+                  </p>
                 </div>
 
                 {accounts.length === 0 ? (
@@ -3248,7 +3271,61 @@ export const WebPanelSimulator: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-850">
-                      {sortStreamers(selectedAccount.streamers).map((s) => {
+                      {(() => {
+                        const query = channelSearch.trim().toLowerCase();
+                        const filtered = selectedAccount.streamers.filter((st) => {
+                          if (!query) return true;
+                          return (
+                            st.name.toLowerCase().includes(query) ||
+                            String(st.game ?? "").toLowerCase().includes(query)
+                          );
+                        });
+                        const { online, offline } = splitAndSortStreamers(filtered, channelSortMode);
+                        const offlineExpanded = showOfflineChannels || Boolean(query);
+                        const rows: Array<
+                          { kind: "toggle"; count: number } | { kind: "streamer"; s: StreamerItem }
+                        > = online.map((st) => ({ kind: "streamer" as const, s: st }));
+                        if (offline.length > 0) {
+                          rows.push({ kind: "toggle", count: offline.length });
+                          if (offlineExpanded) {
+                            for (const st of offline) rows.push({ kind: "streamer", s: st });
+                          }
+                        }
+                        if (rows.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={7} className="py-6 text-center text-xs font-mono text-slate-500">
+                                {query ? "Ничего не найдено" : "Нет каналов"}
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return rows.map((row) => {
+                          if (row.kind === "toggle") {
+                            return (
+                              <tr
+                                key="offline-toggle"
+                                className="channel-toggle-row cursor-pointer select-none bg-slate-950/60 hover:bg-slate-850/60 transition"
+                                onClick={() => setShowOfflineChannels((v) => !v)}
+                              >
+                                <td colSpan={7} className="py-2.5 px-1 sm:px-2">
+                                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono font-bold text-slate-400">
+                                    <span className="flex items-center gap-1.5">
+                                      {offlineExpanded ? (
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      )}
+                                      ⚪ Оффлайн-каналы ({row.count}) —{" "}
+                                      {offlineExpanded ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
+                                    </span>
+                                    <span className="text-slate-500 font-normal hidden sm:inline">A→Z</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }
+                          const s = row.s;
                         const isExpanded = expandedChannelName === s.name;
                         // Дропы, которые реально фармятся сейчас именно на этом канале.
                         const farmingDropsForChannel = (dropsByAccount[selectedAccount.id] ?? []).filter(
@@ -3348,6 +3425,9 @@ export const WebPanelSimulator: React.FC = () => {
                                     </span>
                                     <span className="block md:hidden mt-0.5 text-[11px] font-normal text-slate-400 whitespace-normal break-words leading-tight">
                                       {s.game}
+                                      {s.isOnline && (
+                                        <> · 👀 {(Number(s.viewers) || 0).toLocaleString()}</>
+                                      )}
                                     </span>
                                   </div>
                                 </div>
@@ -3355,7 +3435,14 @@ export const WebPanelSimulator: React.FC = () => {
                               <td className="py-3 text-center md:text-right font-mono text-[10px] md:text-xs text-emerald-400 font-bold whitespace-nowrap">
                                 +{s.pointsToday.toLocaleString()}
                               </td>
-                              <td className="py-3 text-slate-300 hidden md:table-cell">{s.game}</td>
+                              <td className="py-3 text-slate-300 hidden md:table-cell">
+                                {s.game}
+                                {s.isOnline && (
+                                  <span className="block text-[10px] font-mono text-slate-500">
+                                    👀 {(Number(s.viewers) || 0).toLocaleString()}
+                                  </span>
+                                )}
+                              </td>
                               <td className="py-3 text-right font-mono text-[10px] md:text-xs font-bold text-amber-400 whitespace-nowrap pr-0 md:pr-1">
                                 {s.points.toLocaleString()}<span className="hidden sm:inline"> points</span>
                               </td>
@@ -3713,7 +3800,8 @@ export const WebPanelSimulator: React.FC = () => {
                             )}
                           </React.Fragment>
                         );
-                      })}
+                        });
+                      })()}
                     </tbody>
                   </table>
                 </div>
@@ -3722,12 +3810,30 @@ export const WebPanelSimulator: React.FC = () => {
 
               {/* Отключённые вручную дропы: всегда можно возобновить фарм */}
               {disabledDropsList.length > 0 && (
-                <div className="rounded-xl bg-slate-900 border border-amber-900/50 p-3 sm:p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-                    <Ban className="w-4 h-4 text-amber-400" />
-                    <span>Отключённые дропы ({disabledDropsList.length}) — бот их не фармит и не забирает</span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
+                <div className="rounded-xl bg-slate-900 border border-amber-900/50 p-3 sm:p-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowDisabledDrops((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                    title={showDisabledDrops ? "Скрыть отключённые дропы" : "Показать отключённые дропы"}
+                  >
+                    <span className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                      <Ban className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>
+                        Отключённые дропы ({disabledDropsList.length}) — бот их не фармит и не забирает
+                        <span className="block sm:inline text-[10px] font-normal text-amber-400/70 font-mono sm:ml-2">
+                          {showDisabledDrops ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
+                        </span>
+                      </span>
+                    </span>
+                    {showDisabledDrops ? (
+                      <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                  </button>
+                  {showDisabledDrops && (
+                  <div className="flex flex-wrap gap-2 mt-2.5">
                     {disabledDropsList.map((item) => {
                       const total = Number(item.requiredMinutes) || 0;
                       const earned = Number(item.watchedMinutes) || 0;
@@ -3774,6 +3880,7 @@ export const WebPanelSimulator: React.FC = () => {
                       );
                     })}
                   </div>
+                  )}
                 </div>
               )}
 

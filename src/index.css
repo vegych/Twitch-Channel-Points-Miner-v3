@@ -122,12 +122,14 @@ select {
     font-size: 10px;
   }
   .channel-table tbody tr.channel-expand-row,
-  .channel-table tbody tr.channel-drop-row {
+  .channel-table tbody tr.channel-drop-row,
+  .channel-table tbody tr.channel-toggle-row {
     display: block;
     width: 100%;
   }
   .channel-expand-row > td,
-  .channel-drop-row > td {
+  .channel-drop-row > td,
+  .channel-toggle-row > td {
     display: block;
     width: 100%;
     padding: 8px 0;
