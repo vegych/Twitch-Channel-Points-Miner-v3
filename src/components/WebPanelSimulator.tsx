@@ -266,6 +266,15 @@ export type ChannelSortMode =
  * Сортировка каналов для отображения: онлайн — по выбранному режиму,
  * оффлайн — всегда по алфавиту A→Z и отдельной группой.
  */
+const CHANNEL_SORT_BUTTON_LABEL: Record<ChannelSortMode, string> = {
+  ALPHA_ASC: "🔤 A → Z",
+  ALPHA_DESC: "🔤 Z → A",
+  VIEWERS_DESC: "👀 Больше",
+  VIEWERS_ASC: "👀 Меньше",
+  POINTS_DESC: "💰 Больше",
+  POINTS_ASC: "💰 Меньше",
+};
+
 export function splitAndSortStreamers(
   streamers: StreamerItem[],
   mode: ChannelSortMode,
@@ -810,6 +819,37 @@ export const WebPanelSimulator: React.FC = () => {
   const [channelSearch, setChannelSearch] = useState<string>("");
   /** Раскрыты ли оффлайн-каналы (по умолчанию скрыты). */
   const [showOfflineChannels, setShowOfflineChannels] = useState<boolean>(false);
+  /** Компактное меню выбора сортировки каналов. */
+  const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const handleChannelSortChange = (mode: ChannelSortMode) => {
+    setChannelSortMode(mode);
+    setShowSortMenu(false);
+    try {
+      localStorage.setItem("twitch_miner_channel_sort", mode);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!showSortMenu) return;
+    const onOutside = (event: MouseEvent | TouchEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(event.target as Node)) {
+        setShowSortMenu(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowSortMenu(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("touchstart", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("touchstart", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showSortMenu]);
   /** Срез дропов по аккаунтам (WS + опрос) для строки фарма под стримером и меню управления. */
   const [dropsByAccount, setDropsByAccount] = useState<Record<string, any[]>>({});
   const [dropModalTarget, setDropModalTarget] = useState<{ campaignId: string; dropId: string } | null>(null);
@@ -3117,17 +3157,17 @@ export const WebPanelSimulator: React.FC = () => {
 
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
               <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
-                <div className="space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <h4 className="font-bold text-white text-sm flex items-center gap-2">
-                      <Tv className="w-4 h-4 text-purple-400" />
+                <div className="space-y-2.5">
+                  <div className="flex items-start sm:items-center justify-between gap-2">
+                    <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5 min-w-0 leading-snug">
+                      <Tv className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                       <span>Отслеживаемые каналы аккаунта ({selectedAccount.username})</span>
                     </h4>
                     <button
                       type="button"
                       onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
                       disabled={isSyncingFollows}
-                      className="justify-center whitespace-nowrap px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
+                      className="justify-center whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
                       title="Сделать запрос к Twitch API и получить каналы ваших подписок"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFollows ? "animate-spin" : ""}`} />
@@ -3135,41 +3175,117 @@ export const WebPanelSimulator: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex items-center gap-2">
                     <div className="relative flex-1 min-w-0">
-                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         placeholder="Поиск стримера..."
                         value={channelSearch}
                         onChange={(e) => setChannelSearch(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 font-mono"
+                        className="w-full h-8 bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-7 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 font-mono"
                       />
+                      {channelSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setChannelSearch("")}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-500 hover:text-white hover:bg-slate-800 text-[11px] leading-none cursor-pointer"
+                          aria-label="Очистить поиск"
+                          title="Очистить поиск"
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
-                    <select
-                      value={channelSortMode}
-                      onChange={(e) => {
-                        const mode = e.target.value as ChannelSortMode;
-                        setChannelSortMode(mode);
-                        try {
-                          localStorage.setItem("twitch_miner_channel_sort", mode);
-                        } catch {}
-                      }}
-                      className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-purple-300 font-mono font-bold focus:outline-none focus:border-purple-500 sm:max-w-[260px]"
-                      title="Сортировка активных (онлайн) каналов"
-                    >
-                      <option value="ALPHA_ASC">🔤 Онлайн: по алфавиту A → Z</option>
-                      <option value="ALPHA_DESC">🔤 Онлайн: по алфавиту Z → A</option>
-                      <option value="VIEWERS_DESC">👀 Онлайн: по зрителям (больше → меньше)</option>
-                      <option value="VIEWERS_ASC">👀 Онлайн: по зрителям (меньше → больше)</option>
-                      <option value="POINTS_DESC">💰 Онлайн: по поинтам (больше → меньше)</option>
-                      <option value="POINTS_ASC">💰 Онлайн: по поинтам (меньше → больше)</option>
-                    </select>
-                  </div>
 
-                  <p className="text-[10px] text-slate-500 font-mono">
-                    ⚪ Оффлайн-каналы всегда по алфавиту A→Z и скрыты — нажми на строку «Оффлайн-каналы», чтобы раскрыть.
-                  </p>
+                    <div className="relative shrink-0" ref={sortMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setShowSortMenu((v) => !v)}
+                        aria-haspopup="menu"
+                        aria-expanded={showSortMenu}
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
+                          showSortMenu
+                            ? "bg-purple-950/60 border-purple-600 text-white"
+                            : "bg-slate-950 border-slate-800 hover:border-purple-700 text-purple-300"
+                        }`}
+                        title="Сортировка активных (онлайн) каналов"
+                      >
+                        <span>{CHANNEL_SORT_BUTTON_LABEL[channelSortMode]}</span>
+                        <ChevronDown
+                          className={`w-3 h-3 transition-transform ${showSortMenu ? "rotate-180" : ""}`}
+                        />
+                      </button>
+
+                      {showSortMenu && (
+                        <div
+                          role="menu"
+                          aria-label="Сортировка онлайн-каналов"
+                          className="absolute right-0 mt-1.5 z-30 w-[224px] max-w-[calc(100vw-2rem)] rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1.5"
+                        >
+                          <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 pb-0.5">
+                            Сортировка онлайн
+                          </div>
+                          {(
+                            [
+                              {
+                                title: "Алфавит",
+                                icon: "🔤",
+                                options: [
+                                  { mode: "ALPHA_ASC" as ChannelSortMode, label: "A → Z" },
+                                  { mode: "ALPHA_DESC" as ChannelSortMode, label: "Z → A" },
+                                ],
+                              },
+                              {
+                                title: "Зрители",
+                                icon: "👀",
+                                options: [
+                                  { mode: "VIEWERS_DESC" as ChannelSortMode, label: "👀 Больше" },
+                                  { mode: "VIEWERS_ASC" as ChannelSortMode, label: "👀 Меньше" },
+                                ],
+                              },
+                              {
+                                title: "Поинты",
+                                icon: "💰",
+                                options: [
+                                  { mode: "POINTS_DESC" as ChannelSortMode, label: "💰 Больше" },
+                                  { mode: "POINTS_ASC" as ChannelSortMode, label: "💰 Меньше" },
+                                ],
+                              },
+                            ] as const
+                          ).map((group) => (
+                            <div key={group.title} className="space-y-1">
+                              <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 flex items-center gap-1">
+                                <span>{group.icon}</span>
+                                <span>{group.title}</span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {group.options.map((opt) => {
+                                  const active = channelSortMode === opt.mode;
+                                  return (
+                                    <button
+                                      key={opt.mode}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={active}
+                                      onClick={() => handleChannelSortChange(opt.mode)}
+                                      className={`px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer text-center ${
+                                        active
+                                          ? "bg-purple-600 border-purple-400 text-white"
+                                          : "bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800 hover:text-white"
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {accounts.length === 0 ? (
