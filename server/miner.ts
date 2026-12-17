@@ -215,6 +215,8 @@ export class AccountRuntime {
       dropsPlan: [...plan.entries()].map(([login, value]) => ({
         login,
         campaignId: value.campaignId,
+        campaignName: value.campaignName,
+        gameName: value.gameName,
         remainingMinutes: value.remainingMinutes,
       })),
       /** Закреплённые каналы: кампания → канал (один на кампанию). */
@@ -590,7 +592,7 @@ export class AccountRuntime {
    * переключаться между каналами одной кампании бессмысленно: выбираем
    * один и держим его, пока он в эфире и награда не получена.
    */
-  private preferredDropPlan(): Map<string, { campaignId: string; remainingMinutes: number }> {
+  private preferredDropPlan(): Map<string, { campaignId: string; campaignName: string; gameName: string | null; remainingMinutes: number }> {
     const plan = this.drops.watchPlan();
 
     const liveLogins = new Set(
@@ -612,7 +614,7 @@ export class AccountRuntime {
       if (!byCampaign.has(campaignId)) this.campaignChannel.delete(campaignId);
     }
 
-    const result = new Map<string, { campaignId: string; remainingMinutes: number }>();
+    const result = new Map<string, { campaignId: string; campaignName: string; gameName: string | null; remainingMinutes: number }>();
     for (const [campaignId, logins] of byCampaign) {
       const pinned = this.campaignChannel.get(campaignId);
       const chosen = pinned && logins.includes(pinned) ? pinned : logins[0];

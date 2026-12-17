@@ -301,8 +301,8 @@ export class DropsTracker {
    * Берём только кампании с requirementType=WATCH — SUB-кампании просмотром
    * не прокачиваются, и держать на них слот бессмысленно.
    */
-  watchPlan(): Map<string, { campaignId: string; remainingMinutes: number }> {
-    const plan = new Map<string, { campaignId: string; remainingMinutes: number }>();
+  watchPlan(): Map<string, { campaignId: string; campaignName: string; gameName: string | null; remainingMinutes: number }> {
+    const plan = new Map<string, { campaignId: string; campaignName: string; gameName: string | null; remainingMinutes: number }>();
 
     for (const entry of this.channelCampaigns.values()) {
       for (const campaign of entry.campaigns) {
@@ -316,7 +316,12 @@ export class DropsTracker {
         const login = entry.login.toLowerCase();
         const current = plan.get(login);
         if (!current || campaign.remainingMinutes < current.remainingMinutes) {
-          plan.set(login, { campaignId: campaign.campaignId, remainingMinutes: campaign.remainingMinutes });
+          plan.set(login, {
+          campaignId: campaign.campaignId,
+          campaignName: campaign.campaignName,
+          gameName: campaign.gameName,
+          remainingMinutes: campaign.remainingMinutes,
+        });
         }
       }
     }
