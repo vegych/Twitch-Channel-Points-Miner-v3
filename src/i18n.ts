@@ -171,7 +171,7 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     'скрыть': 'hide',
     ') — убраны из плана фарма': ') — removed from the farm plan',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'A drop can start progressing again if the script visits the streamer\'s or game\'s channel.',
-    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'We just remove them from the farm plan. If the bot visits the streamer\'s or game\'s channel, the drop can start progressing again.',
+    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'We just remove them from the farm plan. If the bot visits the streamer\'s or game\'s channel, the drop keeps accumulating progress.',
   },
   es: {
     '📊 Статистика поинтов (Дашборд)': '📊 Estadísticas de puntos (Panel)',
@@ -278,7 +278,7 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     'скрыть': 'ocultar',
     ') — убраны из плана фарма': ') — fuera del plan de farmeo',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop puede volver a progresar si el script entra en el canal del streamer o del juego.',
-    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Simplemente los quitamos del plan de farmeo. Si el bot entra en el canal del streamer o del juego, el drop puede volver a progresar.',
+    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'Simplemente los quitamos del plan de farmeo. Si el bot entra en el canal del streamer o del juego, el drop sigue acumulando progreso.',
   },
   de: {
     '📊 Статистика поинтов (Дашборд)': '📊 Punkte-Statistik (Dashboard)',
@@ -385,7 +385,7 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     'скрыть': 'ausblenden',
     ') — убраны из плана фарма': ') — aus dem Farmplan entfernt',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Ein Drop kann wieder Fortschritt sammeln, wenn das Skript den Kanal des Streamers oder des Spiels besucht.',
-    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Wir nehmen sie einfach aus dem Farmplan. Besucht der Bot den Kanal des Streamers oder des Spiels, kann der Drop wieder Fortschritt sammeln.',
+    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'Wir nehmen sie einfach aus dem Farmplan. Besucht der Bot den Kanal des Streamers oder des Spiels, sammelt der Drop weiter Fortschritt.',
   },
   zh: {
     '📊 Статистика поинтов (Дашборд)': '📊 积分统计（仪表盘）',
@@ -492,7 +492,7 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     'скрыть': '隐藏',
     ') — убраны из плана фарма': ') — 已从挂机计划中移除',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': '如果脚本进入主播或游戏频道，掉落的进度可能会重新开始累计。',
-    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.': '我们只是把它们从挂机计划中移除。如果机器人进入主播或游戏频道，掉落可能会重新开始累计进度。',
+    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': '我们只是把它们从挂机计划中移除。如果机器人进入主播或游戏频道，掉落会继续累计进度。',
   },
   fr: {
     '📊 Статистика поинтов (Дашборд)': '📊 Statistiques de points (Tableau de bord)',
@@ -599,7 +599,7 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     'скрыть': 'masquer',
     ') — убраны из плана фарма': ') — retirés du plan de farm',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop peut recommencer à progresser si le script visite la chaîne du streamer ou du jeu.',
-    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'On les retire simplement du plan de farm. Si le bot visite la chaîne du streamer ou du jeu, le drop peut recommencer à progresser.',
+    'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'On les retire simplement du plan de farm. Si le bot visite la chaîne du streamer ou du jeu, le drop continue à cumuler sa progression.',
   },
 };
 

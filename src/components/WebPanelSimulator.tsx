@@ -3966,7 +3966,7 @@ export const WebPanelSimulator: React.FC = () => {
                     )}
                   </button>
                   <p className="mt-1.5 text-[10px] font-mono text-amber-400/70 leading-snug">
-                    Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп может снова начать качаться.
+                    Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.
                   </p>
                   {showDisabledDrops && (
                   <div className="flex flex-wrap gap-2 mt-2.5">
