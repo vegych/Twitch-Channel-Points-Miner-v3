@@ -212,6 +212,11 @@ export class AccountRuntime {
       streakQueue: [...this.streakPending.keys()]
         .map((channelId) => this.tracked.get(channelId)?.login)
         .filter(Boolean),
+      streakPending: [...this.streakPending.entries()].map(([channelId, pending]) => ({
+        login: this.tracked.get(channelId)?.login ?? channelId,
+        watchedSec: Math.round(pending.watchedMs / 1000),
+        since: new Date(pending.since).toISOString(),
+      })),
       dropsPlan: [...plan.entries()].map(([login, value]) => ({
         login,
         campaignId: value.campaignId,
@@ -720,7 +725,19 @@ export class AccountRuntime {
     const tickMs = Math.max(10, Number(this.config.minerSettings?.watchTickSeconds ?? 20)) * 1000;
     pending.watchedMs += tickMs;
 
-    if (pending.watchedMs >= 15 * 60_000) this.streakPending.delete(channelId);
+    if (pending.watchedMs >= 15 * 60_000) {
+      this.streakPending.delete(channelId);
+      const login = this.tracked.get(channelId)?.login ?? channelId;
+      log(
+        'warn',
+        `[${this.account.username}] стрик ${login}: WATCH_STREAK не пришёл за 15 мин просмотра — снимаю из очереди`,
+        {
+          category: 'SYSTEM',
+          accountId: this.account.id,
+          streamer: login,
+        },
+      );
+    }
   }
 
   /** Ошибки просмотра не должны спамить каждые 20 секунд. */
