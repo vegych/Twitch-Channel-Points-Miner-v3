@@ -707,7 +707,12 @@ export class AccountRuntime {
     return Boolean(channel?.streamId && entry?.streamId === channel.streamId && entry.awarded);
   }
 
-  /** Считаем «досмотр» вышедшего в эфир канала: 7 минут хватает для бонуса. */
+  /**
+   * Считаем «досмотр» вышедшего в эфир канала. Держим канал в очереди стриков,
+   * пока Twitch не пришлёт WATCH_STREAK (или пока не выйдет страховочный лимит):
+   * раньше очередь снималась ровно на 7 минутах, и если событие Twitch
+   * задерживалось, канал переставали смотреть до получения бонуса.
+   */
   private trackStreakWatch(channelId: string): void {
     const pending = this.streakPending.get(channelId);
     if (!pending) return;
@@ -715,7 +720,7 @@ export class AccountRuntime {
     const tickMs = Math.max(10, Number(this.config.minerSettings?.watchTickSeconds ?? 20)) * 1000;
     pending.watchedMs += tickMs;
 
-    if (pending.watchedMs >= 7 * 60_000) this.streakPending.delete(channelId);
+    if (pending.watchedMs >= 15 * 60_000) this.streakPending.delete(channelId);
   }
 
   /** Ошибки просмотра не должны спамить каждые 20 секунд. */
@@ -849,6 +854,16 @@ export class AccountRuntime {
       if (!lastAt) return false;
       return this.deps.points.sameDay(lastAt, startedAt ?? new Date());
     };
+
+    // Снимаем устаревшую очередь стриков, если канал ушёл в оффлайн
+    // или начал новый стрим (чтобы не тащить в новый эфир старый прогресс).
+    for (const channelId of [...this.streakPending.keys()]) {
+      const next = nextLive.get(channelId);
+      const prevStreamId = previous.get(channelId)?.streamId;
+      if (!next || !next.streamId || (prevStreamId && next.streamId !== prevStreamId)) {
+        this.streakPending.delete(channelId);
+      }
+    }
 
     // Закрываем стримы, которые закончились или сменили streamId.
     for (const [channelId, prev] of previous) {
