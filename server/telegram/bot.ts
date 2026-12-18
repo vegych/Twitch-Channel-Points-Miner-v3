@@ -85,7 +85,14 @@ export class TelegramBot {
       if (!enabled) return;
     }
 
-    this.enqueue(String(this.options.chatId), text);
+    // Логи отправляются с parse_mode=HTML. Символы < > & в тексте
+    // (например, «ИИ не уверен (40% < 75%)») ломали разметку, и Telegram
+    // отклонял всё сообщение. Экранируем их перед отправкой.
+    const safeText = text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    this.enqueue(String(this.options.chatId), safeText);
   }
 
   // ---------------------------------------------------------------- настройка
@@ -227,8 +234,9 @@ export class TelegramBot {
       const item = this.queue.shift() as { chatId: string; text: string; keyboard?: unknown };
       try {
         await this.send(item.chatId, item.text, item.keyboard);
-      } catch {
-        // сеть/лимиты Telegram — не роняем очередь
+      } catch (err) {
+        // сеть/лимиты Telegram — не роняем очередь, но пишем причину в journal
+        console.warn(`[telegram] send: ${(err as Error).message}`);
       }
       await sleep(1000);
     }
