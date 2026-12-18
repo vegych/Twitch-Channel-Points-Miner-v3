@@ -2926,530 +2926,21 @@ export const WebPanelSimulator: React.FC = () => {
 
   // Account History Point Calculations (Safe for empty accounts)
   // 2. MAIN PANEL SCREEN
-  return (
-    <div className="space-y-4 sm:space-y-6 text-slate-200 w-full max-w-full min-w-0">
-      {/* Top Main Browser Shell */}
-      <div className="rounded-2xl bg-slate-950 border border-purple-900/50 shadow-2xl overflow-hidden">
-        {/* Account Switcher */}
-        {accounts.length > 0 && (
-          <div className="bg-slate-900 border-b border-slate-800 px-3 py-2 sm:px-4 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto max-w-full">
-              {accounts.map((acc) => (
-                <button
-                  key={acc.id}
-                  onClick={() => setSelectedAccountId(acc.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                    selectedAccountId === acc.id
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-900/40"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      acc.status === "running" ? "bg-emerald-400" : "bg-amber-400"
-                    }`}
-                  />
-                  <span>{acc.username}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+  const channelQuery = channelSearch.trim().toLowerCase();
+  const filteredChannels = selectedAccount.streamers.filter((st) => {
+    if (!channelQuery) return true;
+    return (
+      st.name.toLowerCase().includes(channelQuery) ||
+      String(st.game ?? "").toLowerCase().includes(channelQuery)
+    );
+  });
+  const { online: onlineChannels, offline: offlineChannels } = splitAndSortStreamers(
+    filteredChannels,
+    channelSortMode,
+  );
+  const offlineExpanded = showOfflineChannels || Boolean(channelQuery);
 
-        {/* Live Sync Banner */}
-        {liveSyncMessage && (
-          <div className="bg-emerald-950/80 border-b border-emerald-800/80 px-4 py-2 text-xs text-emerald-200 font-medium flex items-center justify-between animate-in fade-in">
-            <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-emerald-400 shrink-0 animate-bounce" />
-              <span>{liveSyncMessage}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Navigation Tabs Bar */}
-        <div className="bg-slate-900/60 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1 min-w-0">
-            <button
-              onClick={() => setActiveTab("dashboard")}
-              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
-                activeTab === "dashboard"
-                  ? "border-purple-500 text-purple-300 font-extrabold"
-                  : "border-transparent text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <LayoutDashboard className="w-4 h-4 text-purple-400" />
-              <span>Статистика</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("settings")}
-              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
-                activeTab === "settings"
-                  ? "border-purple-500 text-purple-300 font-extrabold"
-                  : "border-transparent text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Sliders className="w-4 h-4 text-purple-400" />
-              <span>Настройки</span>
-            </button>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-2">
-            <select
-              value={language}
-              onChange={(e) => handleLanguageChange(normalizeLanguage(e.target.value))}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold text-purple-200 cursor-pointer focus:border-purple-500 focus:outline-none"
-              title="Interface language"
-              data-no-i18n
-            >
-              {LANGUAGES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.flag} {item.name}
-                </option>
-              ))}
-            </select>
-            <div className="text-xs font-mono text-slate-400 hidden lg:flex items-center gap-2 bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-800/50">
-              <span>Выбранный аккаунт:</span>
-              <strong className="text-white font-extrabold">{selectedAccount.username}</strong>
-            </div>
-          </div>
-        </div>
-
-        {/* Panel Main Content Area */}
-        <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
-          {activeTab === "dashboard" && (
-            <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-              {/* If no accounts exist yet in config.json, offer 1-click startup */}
-              {accounts.length === 0 && (
-                <div className="bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/60 border border-purple-800/80 rounded-xl p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-purple-900/60 flex items-center justify-center shrink-0 border border-purple-600/80 shadow-md">
-                      <Tv className="w-6 h-6 text-purple-300" />
-                    </div>
-                    <div>
-                      <h4 className="text-base font-bold text-white">В системе пока нет активных аккаунтов Twitch</h4>
-                      <p className="text-xs text-slate-300 pt-0.5">
-                        Добавьте ваш аккаунт Twitch (по токену/авторизации) для автоматического сбора очков или запустите готовую конфигурацию.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0 w-full md:w-auto">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("settings");
-                        setActiveSettingsSection("accounts");
-                      }}
-                      className="flex-1 md:flex-initial px-4 py-2.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-purple-900/40"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>➕ Добавить аккаунт Twitch</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadDemoAccounts();
-                        notifyHotReload("Синхронизация подписок с Twitch запущена");
-                      }}
-                      className="flex-1 md:flex-initial px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-200 border border-purple-700/60 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4 text-amber-400" />
-                      <span>🔄 Подтянуть мои подписки Twitch</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Account Overview Bar (3 CLEAN CARDS: 1. Баланс, 2. Каналы, 3. Статус процесса с простым значком) */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
-                {/* CARD 1: ACCOUNT POINTS BALANCE */}
-                <div className="space-y-1 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
-                  <span className="text-xs text-slate-400 flex items-center gap-1.5 font-bold">
-                    <Coins className="w-4 h-4 text-amber-400" />
-                    Баланс аккаунта ({selectedAccount.username.split(" ")[0]})
-                  </span>
-                  <div className="text-2xl font-black font-mono text-amber-400 pt-1">
-                    {selectedAccount.totalPoints.toLocaleString()} points
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowPointsStats(true)}
-                    className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium pt-0.5 w-fit cursor-pointer transition underline decoration-dotted decoration-emerald-500/50 underline-offset-2"
-                    title="Статистика полученных и проигранных поинтов по дням"
-                  >
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                    +{selectedAccount.pointsToday.toLocaleString()} points за сегодня
-                    <ChevronDown className="w-3 h-3 text-slate-500" />
-                  </button>
-                </div>
-
-                {/* CARD 2: FARM CHANNELS STATUS */}
-                <div className="space-y-1 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
-                  <span className="text-xs text-slate-400 flex items-center gap-1.5 font-bold">
-                    <Tv className="w-4 h-4 text-purple-400" />
-                    Каналы в процессе фарма
-                  </span>
-                  <div className="text-2xl font-black font-mono text-white pt-1">
-                    {selectedAccount.streamers.filter((s) => s.isOnline).length} / {selectedAccount.streamers.length} онлайн
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-mono">
-                    <span className="px-1.5 py-0.5 rounded bg-purple-950/80 border border-purple-800/60 text-purple-300 font-bold" title="IRC подключение к чату">
-                      💬 IRC: {minerSettings.chatPresence}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-sky-950/80 border border-sky-800/60 text-sky-300 font-bold" title="Приоритет фарма">
-                      🎯 {minerSettings.priority.join(" → ")}
-                    </span>
-                  </div>
-                </div>
-
-                {/* CARD 3: PROCESS STATUS & IMMEDIATE START/STOP BUTTON */}
-                <div className="space-y-2 bg-slate-950/60 p-4 rounded-xl border border-slate-800 flex flex-col justify-center">
-                  <span className="text-xs text-slate-400 font-bold block">
-                    Статус процесса:
-                  </span>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex items-center gap-2">
-                      {selectedAccount.status === "running" ? (
-                        <div className="flex items-center gap-2">
-                          <span className="w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-md shadow-emerald-500/50 inline-block" />
-                          <span className="font-mono font-bold text-emerald-400 text-xs">Процесс запущен</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="w-3.5 h-3.5 rounded-full bg-rose-500 shadow-md inline-block" />
-                          <span className="font-mono font-bold text-rose-400 text-xs">Процесс остановлен</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!selectedAccount || selectedAccount.id === "empty") return;
-                        handleToggleAccountStatus(selectedAccount.id);
-                      }}
-                      className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all shadow-md shrink-0 ${
-                        selectedAccount.status === "running"
-                          ? "bg-rose-600/90 hover:bg-rose-500 text-white shadow-rose-900/40 border border-rose-500/40"
-                          : "bg-emerald-600/90 hover:bg-emerald-500 text-white shadow-emerald-900/40 border border-emerald-500/40"
-                      }`}
-                      title={
-                        selectedAccount.status === "running"
-                          ? "Остановить процесс фарма для выбранного аккаунта"
-                          : "Запустить процесс фарма для выбранного аккаунта"
-                      }
-                    >
-                      {selectedAccount.status === "running" ? (
-                        <>
-                          <Pause className="w-3.5 h-3.5" />
-                          <span>Остановить</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-3.5 h-3.5" />
-                          <span>Запустить</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
-                <div className="space-y-2.5">
-                  <div className="flex items-start sm:items-center justify-between gap-2">
-                    <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5 min-w-0 leading-snug">
-                      <Tv className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                      <span>Отслеживаемые каналы аккаунта ({selectedAccount.username})</span>
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
-                      disabled={isSyncingFollows}
-                      className="justify-center whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
-                      title="Сделать запрос к Twitch API и получить каналы ваших подписок"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFollows ? "animate-spin" : ""}`} />
-                      <span>{isSyncingFollows ? "Опрос Twitch..." : "Синхронизировать"}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1 min-w-0">
-                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        placeholder="Поиск стримера..."
-                        value={channelSearch}
-                        onChange={(e) => setChannelSearch(e.target.value)}
-                        className="w-full h-8 bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-7 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 font-mono"
-                      />
-                      {channelSearch && (
-                        <button
-                          type="button"
-                          onClick={() => setChannelSearch("")}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-500 hover:text-white hover:bg-slate-800 text-[11px] leading-none cursor-pointer"
-                          aria-label="Очистить поиск"
-                          title="Очистить поиск"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="relative shrink-0" ref={sortMenuRef}>
-                      <button
-                        type="button"
-                        onClick={() => setShowSortMenu((v) => !v)}
-                        aria-haspopup="menu"
-                        aria-expanded={showSortMenu}
-                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
-                          showSortMenu
-                            ? "bg-purple-950/60 border-purple-600 text-white"
-                            : "bg-slate-950 border-slate-800 hover:border-purple-700 text-purple-300"
-                        }`}
-                        title="Сортировка активных (онлайн) каналов"
-                      >
-                        <span>{CHANNEL_SORT_BUTTON_LABEL[channelSortMode]}</span>
-                        <ChevronDown
-                          className={`w-3 h-3 transition-transform ${showSortMenu ? "rotate-180" : ""}`}
-                        />
-                      </button>
-
-                      {showSortMenu && (
-                        <div
-                          role="menu"
-                          aria-label="Сортировка онлайн-каналов"
-                          className="absolute right-0 mt-1.5 z-30 w-[224px] max-w-[calc(100vw-2rem)] rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1.5"
-                        >
-                          <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 pb-0.5">
-                            Сортировка онлайн
-                          </div>
-                          {(
-                            [
-                              {
-                                title: "Алфавит",
-                                icon: "🔤",
-                                options: [
-                                  { mode: "ALPHA_ASC" as ChannelSortMode, label: "A → Z" },
-                                  { mode: "ALPHA_DESC" as ChannelSortMode, label: "Z → A" },
-                                ],
-                              },
-                              {
-                                title: "Зрители",
-                                icon: "👀",
-                                options: [
-                                  { mode: "VIEWERS_DESC" as ChannelSortMode, label: "👀 Больше" },
-                                  { mode: "VIEWERS_ASC" as ChannelSortMode, label: "👀 Меньше" },
-                                ],
-                              },
-                              {
-                                title: "Поинты",
-                                icon: "💰",
-                                options: [
-                                  { mode: "POINTS_DESC" as ChannelSortMode, label: "💰 Больше" },
-                                  { mode: "POINTS_ASC" as ChannelSortMode, label: "💰 Меньше" },
-                                ],
-                              },
-                            ] as const
-                          ).map((group) => (
-                            <div key={group.title} className="space-y-1">
-                              <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 flex items-center gap-1">
-                                <span>{group.icon}</span>
-                                <span>{group.title}</span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-1">
-                                {group.options.map((opt) => {
-                                  const active = channelSortMode === opt.mode;
-                                  return (
-                                    <button
-                                      key={opt.mode}
-                                      type="button"
-                                      role="menuitemradio"
-                                      aria-checked={active}
-                                      onClick={() => handleChannelSortChange(opt.mode)}
-                                      className={`px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer text-center ${
-                                        active
-                                          ? "bg-purple-600 border-purple-400 text-white"
-                                          : "bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800 hover:text-white"
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {accounts.length === 0 ? (
-                  <div className="p-8 text-center bg-slate-950 border border-slate-800/80 rounded-xl space-y-4 my-2">
-                    <div className="w-16 h-16 rounded-2xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center mx-auto text-purple-400">
-                      <Users className="w-8 h-8" />
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="text-lg font-extrabold text-white">👥 Нет добавленных аккаунтов Twitch</h4>
-                      <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        В вашей системе пока не добавлено ни одного аккаунта Twitch. Внесите ваш первый логин и OAuth токен.
-                      </p>
-                    </div>
-                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab("settings");
-                          setActiveSettingsSection("accounts");
-                          setShowAddAccountModal(true);
-                        }}
-                        className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-900/40 flex items-center gap-2 cursor-pointer transition-all"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>+ Добавить аккаунт Twitch</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          loadDemoAccounts();
-                          notifyHotReload("Загружен тестовый демо-аккаунт для проверки");
-                        }}
-                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition-all border border-slate-700"
-                      >
-                        <Sparkles className="w-4 h-4 text-purple-400" />
-                        <span>Загрузить тестовый демо-аккаунт</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : selectedAccount.streamers.length === 0 ? (
-                  <div className="p-6 text-center bg-slate-950 border border-slate-800/80 rounded-xl space-y-3.5 my-2">
-                    <div className="w-12 h-12 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center mx-auto text-purple-400">
-                      <Tv className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1">
-                      <h5 className="font-bold text-white text-sm">
-                        Нет отслеживаемых каналов для аккаунта {selectedAccount.username}
-                      </h5>
-                      <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Скрипт настроен отслеживать <strong>только каналы из ваших личных подписок Twitch</strong> за вычетом каналов из Черного Списка.
-                      </p>
-                    </div>
-                    <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
-                        disabled={isSyncingFollows}
-                        className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer shadow transition"
-                      >
-                        <RefreshCw className={`w-4 h-4 ${isSyncingFollows ? "animate-spin" : ""}`} />
-                        <span>{isSyncingFollows ? "Синхронизация с Twitch..." : "🔄 Синхронизировать подписки Twitch"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSyncFollowsStatus(null);
-                          setShowFollowsSyncModal(true);
-                        }}
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-300 font-bold text-xs inline-flex items-center gap-2 cursor-pointer border border-purple-800/40 transition"
-                      >
-                        <FileCode2 className="w-4 h-4 text-purple-400" />
-                        <span>📋 Вставить список своих подписок</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto max-w-full">
-                  <table className="channel-table w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-800 text-slate-400 font-mono text-[10px] md:text-xs">
-                        <th className="pb-3 font-medium w-[32%] md:w-auto pr-0.5 md:pr-1">Стример</th>
-                        <th className="pb-3 font-medium text-center md:text-right w-[15%] md:w-auto">
-                          <span className="md:hidden">За стрим</span>
-                          <span className="hidden md:inline">Нафармлено за стрим</span>
-                        </th>
-                        <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
-                        <th className="pb-3 font-medium text-right w-[19%] md:w-auto pr-0 md:pr-1">
-                          <span className="md:hidden">Баланс</span>
-                          <span className="hidden md:inline">Текущий баланс</span>
-                        </th>
-                        <th className="pb-3 font-medium text-center w-[16%] md:w-auto">
-                          <span className="md:hidden">Стрик</span>
-                          <span className="hidden md:inline">Стрик просмотра</span>
-                        </th>
-                        <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
-                        <th className="pb-3 font-medium text-center w-[18%] md:w-auto">Действия</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-850">
-                      {(() => {
-                        const query = channelSearch.trim().toLowerCase();
-                        const filtered = selectedAccount.streamers.filter((st) => {
-                          if (!query) return true;
-                          return (
-                            st.name.toLowerCase().includes(query) ||
-                            String(st.game ?? "").toLowerCase().includes(query)
-                          );
-                        });
-                        const { online, offline } = splitAndSortStreamers(filtered, channelSortMode);
-                        const offlineExpanded = showOfflineChannels || Boolean(query);
-                        const rows: Array<
-                          { kind: "toggle"; count: number } | { kind: "streamer"; s: StreamerItem }
-                        > = online.map((st) => ({ kind: "streamer" as const, s: st }));
-                        if (offline.length > 0) {
-                          rows.push({ kind: "toggle", count: offline.length });
-                          if (offlineExpanded) {
-                            for (const st of offline) rows.push({ kind: "streamer", s: st });
-                          }
-                        }
-                        if (rows.length === 0) {
-                          return (
-                            <tr>
-                              <td colSpan={7} className="py-6 text-center text-xs font-mono text-slate-500">
-                                {query ? "Ничего не найдено" : "Нет каналов"}
-                              </td>
-                            </tr>
-                          );
-                        }
-                        return rows.map((row) => {
-                          if (row.kind === "toggle") {
-                            return (
-                              <tr key="offline-toggle" className="channel-toggle-row bg-slate-950/50 hover:bg-slate-900/60 border-b border-slate-800 transition-colors">
-                                <td colSpan={7} className="py-0 px-1 sm:px-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowOfflineChannels((v) => !v)}
-                                    aria-expanded={offlineExpanded}
-                                    title={offlineExpanded ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
-                                    className="w-full flex items-center justify-between gap-2 py-2.5 text-left cursor-pointer"
-                                  >
-                                    <span className="flex items-center gap-1.5 min-w-0">
-                                      <ChevronDown
-                                        className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-150 ${
-                                          offlineExpanded ? "rotate-180" : ""
-                                        }`}
-                                      />
-                                      <span className="text-[11px] sm:text-xs font-mono font-bold text-slate-300 truncate">
-                                        ⚪ Оффлайн-каналы
-                                      </span>
-                                      <span className="px-1.5 py-0.5 rounded-md bg-slate-800 text-[10px] leading-none font-mono font-bold text-slate-300 shrink-0">
-                                        {row.count}
-                                      </span>
-                                    </span>
-                                    <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
-                                      {offlineExpanded ? "скрыть" : "показать"} · A→Z
-                                    </span>
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          }
-                          const s = row.s;
+  const renderStreamerRow = (s: StreamerItem) => {
                         const isExpanded = expandedChannelName === s.name;
                         // Дропы, которые реально фармятся сейчас именно на этом канале.
                         const farmingDropsForChannel = (dropsByAccount[selectedAccount.id] ?? []).filter(
@@ -3926,13 +3417,534 @@ export const WebPanelSimulator: React.FC = () => {
                             )}
                           </React.Fragment>
                         );
-                        });
-                      })()}
+  };
+
+  return (
+    <div className="space-y-4 sm:space-y-6 text-slate-200 w-full max-w-full min-w-0">
+      {/* Top Main Browser Shell */}
+      <div className="rounded-2xl bg-slate-950 border border-purple-900/50 shadow-2xl overflow-hidden">
+        {/* Account Switcher */}
+        {accounts.length > 0 && (
+          <div className="bg-slate-900 border-b border-slate-800 px-3 py-2 sm:px-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 overflow-x-auto max-w-full">
+              {accounts.map((acc) => (
+                <button
+                  key={acc.id}
+                  onClick={() => setSelectedAccountId(acc.id)}
+                  className={`px-3 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    selectedAccountId === acc.id
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-900/40"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      acc.status === "running" ? "bg-emerald-400" : "bg-amber-400"
+                    }`}
+                  />
+                  <span>{acc.username}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Live Sync Banner */}
+        {liveSyncMessage && (
+          <div className="bg-emerald-950/80 border-b border-emerald-800/80 px-4 py-2 text-xs text-emerald-200 font-medium flex items-center justify-between animate-in fade-in">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-emerald-400 shrink-0 animate-bounce" />
+              <span>{liveSyncMessage}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Navigation Tabs Bar */}
+        <div className="bg-slate-900/60 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            <button
+              onClick={() => setActiveTab("dashboard")}
+              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
+                activeTab === "dashboard"
+                  ? "border-purple-500 text-purple-300 font-extrabold"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4 text-purple-400" />
+              <span>Статистика</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("settings")}
+              className={`py-2.5 sm:py-3.5 px-3 sm:px-4 text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 border-b-2 cursor-pointer whitespace-nowrap ${
+                activeTab === "settings"
+                  ? "border-purple-500 text-purple-300 font-extrabold"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Sliders className="w-4 h-4 text-purple-400" />
+              <span>Настройки</span>
+            </button>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2">
+            <select
+              value={language}
+              onChange={(e) => handleLanguageChange(normalizeLanguage(e.target.value))}
+              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold text-purple-200 cursor-pointer focus:border-purple-500 focus:outline-none"
+              title="Interface language"
+              data-no-i18n
+            >
+              {LANGUAGES.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.flag} {item.name}
+                </option>
+              ))}
+            </select>
+            <div className="text-xs font-mono text-slate-400 hidden lg:flex items-center gap-2 bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-800/50">
+              <span>Выбранный аккаунт:</span>
+              <strong className="text-white font-extrabold">{selectedAccount.username}</strong>
+            </div>
+          </div>
+        </div>
+
+        {/* Panel Main Content Area */}
+        <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
+          {activeTab === "dashboard" && (
+            <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
+              {/* If no accounts exist yet in config.json, offer 1-click startup */}
+              {accounts.length === 0 && (
+                <div className="bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/60 border border-purple-800/80 rounded-xl p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-xl bg-purple-900/60 flex items-center justify-center shrink-0 border border-purple-600/80 shadow-md">
+                      <Tv className="w-6 h-6 text-purple-300" />
+                    </div>
+                    <div>
+                      <h4 className="text-base font-bold text-white">В системе пока нет активных аккаунтов Twitch</h4>
+                      <p className="text-xs text-slate-300 pt-0.5">
+                        Добавьте ваш аккаунт Twitch (по токену/авторизации) для автоматического сбора очков или запустите готовую конфигурацию.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0 w-full md:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("settings");
+                        setActiveSettingsSection("accounts");
+                      }}
+                      className="flex-1 md:flex-initial px-4 py-2.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-purple-900/40"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>➕ Добавить аккаунт Twitch</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadDemoAccounts();
+                        notifyHotReload("Синхронизация подписок с Twitch запущена");
+                      }}
+                      className="flex-1 md:flex-initial px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-purple-200 border border-purple-700/60 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      <span>🔄 Подтянуть мои подписки Twitch</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Account Overview Bar (3 CLEAN CARDS: 1. Баланс, 2. Каналы, 3. Статус процесса с простым значком) */}
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+                {/* CARD 1: ACCOUNT POINTS BALANCE */}
+                <div className="space-y-1 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
+                  <span className="text-xs text-slate-400 flex items-center gap-1.5 font-bold">
+                    <Coins className="w-4 h-4 text-amber-400" />
+                    Баланс аккаунта ({selectedAccount.username.split(" ")[0]})
+                  </span>
+                  <div className="text-2xl font-black font-mono text-amber-400 pt-1">
+                    {selectedAccount.totalPoints.toLocaleString()} points
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPointsStats(true)}
+                    className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium pt-0.5 w-fit cursor-pointer transition underline decoration-dotted decoration-emerald-500/50 underline-offset-2"
+                    title="Статистика полученных и проигранных поинтов по дням"
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    +{selectedAccount.pointsToday.toLocaleString()} points за сегодня
+                    <ChevronDown className="w-3 h-3 text-slate-500" />
+                  </button>
+                </div>
+
+                {/* CARD 2: FARM CHANNELS STATUS */}
+                <div className="space-y-1 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
+                  <span className="text-xs text-slate-400 flex items-center gap-1.5 font-bold">
+                    <Tv className="w-4 h-4 text-purple-400" />
+                    Каналы в процессе фарма
+                  </span>
+                  <div className="text-2xl font-black font-mono text-white pt-1">
+                    {selectedAccount.streamers.filter((s) => s.isOnline).length} / {selectedAccount.streamers.length} онлайн
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-purple-950/80 border border-purple-800/60 text-purple-300 font-bold" title="IRC подключение к чату">
+                      💬 IRC: {minerSettings.chatPresence}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-950/80 border border-sky-800/60 text-sky-300 font-bold" title="Приоритет фарма">
+                      🎯 {minerSettings.priority.join(" → ")}
+                    </span>
+                  </div>
+                </div>
+
+                {/* CARD 3: PROCESS STATUS & IMMEDIATE START/STOP BUTTON */}
+                <div className="space-y-2 bg-slate-950/60 p-4 rounded-xl border border-slate-800 flex flex-col justify-center">
+                  <span className="text-xs text-slate-400 font-bold block">
+                    Статус процесса:
+                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-2">
+                      {selectedAccount.status === "running" ? (
+                        <div className="flex items-center gap-2">
+                          <span className="w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-md shadow-emerald-500/50 inline-block" />
+                          <span className="font-mono font-bold text-emerald-400 text-xs">Процесс запущен</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="w-3.5 h-3.5 rounded-full bg-rose-500 shadow-md inline-block" />
+                          <span className="font-mono font-bold text-rose-400 text-xs">Процесс остановлен</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!selectedAccount || selectedAccount.id === "empty") return;
+                        handleToggleAccountStatus(selectedAccount.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all shadow-md shrink-0 ${
+                        selectedAccount.status === "running"
+                          ? "bg-rose-600/90 hover:bg-rose-500 text-white shadow-rose-900/40 border border-rose-500/40"
+                          : "bg-emerald-600/90 hover:bg-emerald-500 text-white shadow-emerald-900/40 border border-emerald-500/40"
+                      }`}
+                      title={
+                        selectedAccount.status === "running"
+                          ? "Остановить процесс фарма для выбранного аккаунта"
+                          : "Запустить процесс фарма для выбранного аккаунта"
+                      }
+                    >
+                      {selectedAccount.status === "running" ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>Остановить</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Запустить</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-start sm:items-center justify-between gap-2">
+                    <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5 min-w-0 leading-snug">
+                      <Tv className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                      <span>Отслеживаемые каналы аккаунта ({selectedAccount.username})</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
+                      disabled={isSyncingFollows}
+                      className="justify-center whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1.5 cursor-pointer shadow transition shrink-0"
+                      title="Сделать запрос к Twitch API и получить каналы ваших подписок"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFollows ? "animate-spin" : ""}`} />
+                      <span>{isSyncingFollows ? "Опрос Twitch..." : "Синхронизировать"}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        placeholder="Поиск стримера..."
+                        value={channelSearch}
+                        onChange={(e) => setChannelSearch(e.target.value)}
+                        className="w-full h-8 bg-slate-950 border border-slate-800 rounded-lg pl-8 pr-7 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 font-mono"
+                      />
+                      {channelSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setChannelSearch("")}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-500 hover:text-white hover:bg-slate-800 text-[11px] leading-none cursor-pointer"
+                          aria-label="Очистить поиск"
+                          title="Очистить поиск"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="relative shrink-0" ref={sortMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setShowSortMenu((v) => !v)}
+                        aria-haspopup="menu"
+                        aria-expanded={showSortMenu}
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
+                          showSortMenu
+                            ? "bg-purple-950/60 border-purple-600 text-white"
+                            : "bg-slate-950 border-slate-800 hover:border-purple-700 text-purple-300"
+                        }`}
+                        title="Сортировка активных (онлайн) каналов"
+                      >
+                        <span>{CHANNEL_SORT_BUTTON_LABEL[channelSortMode]}</span>
+                        <ChevronDown
+                          className={`w-3 h-3 transition-transform ${showSortMenu ? "rotate-180" : ""}`}
+                        />
+                      </button>
+
+                      {showSortMenu && (
+                        <div
+                          role="menu"
+                          aria-label="Сортировка онлайн-каналов"
+                          className="absolute right-0 mt-1.5 z-30 w-[224px] max-w-[calc(100vw-2rem)] rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 space-y-1.5"
+                        >
+                          <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 pb-0.5">
+                            Сортировка онлайн
+                          </div>
+                          {(
+                            [
+                              {
+                                title: "Алфавит",
+                                icon: "🔤",
+                                options: [
+                                  { mode: "ALPHA_ASC" as ChannelSortMode, label: "A → Z" },
+                                  { mode: "ALPHA_DESC" as ChannelSortMode, label: "Z → A" },
+                                ],
+                              },
+                              {
+                                title: "Зрители",
+                                icon: "👀",
+                                options: [
+                                  { mode: "VIEWERS_DESC" as ChannelSortMode, label: "👀 Больше" },
+                                  { mode: "VIEWERS_ASC" as ChannelSortMode, label: "👀 Меньше" },
+                                ],
+                              },
+                              {
+                                title: "Поинты",
+                                icon: "💰",
+                                options: [
+                                  { mode: "POINTS_DESC" as ChannelSortMode, label: "💰 Больше" },
+                                  { mode: "POINTS_ASC" as ChannelSortMode, label: "💰 Меньше" },
+                                ],
+                              },
+                            ] as const
+                          ).map((group) => (
+                            <div key={group.title} className="space-y-1">
+                              <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500 px-1 flex items-center gap-1">
+                                <span>{group.icon}</span>
+                                <span>{group.title}</span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {group.options.map((opt) => {
+                                  const active = channelSortMode === opt.mode;
+                                  return (
+                                    <button
+                                      key={opt.mode}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={active}
+                                      onClick={() => handleChannelSortChange(opt.mode)}
+                                      className={`px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer text-center ${
+                                        active
+                                          ? "bg-purple-600 border-purple-400 text-white"
+                                          : "bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800 hover:text-white"
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {accounts.length === 0 ? (
+                  <div className="p-8 text-center bg-slate-950 border border-slate-800/80 rounded-xl space-y-4 my-2">
+                    <div className="w-16 h-16 rounded-2xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center mx-auto text-purple-400">
+                      <Users className="w-8 h-8" />
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-lg font-extrabold text-white">👥 Нет добавленных аккаунтов Twitch</h4>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        В вашей системе пока не добавлено ни одного аккаунта Twitch. Внесите ваш первый логин и OAuth токен.
+                      </p>
+                    </div>
+                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("settings");
+                          setActiveSettingsSection("accounts");
+                          setShowAddAccountModal(true);
+                        }}
+                        className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-900/40 flex items-center gap-2 cursor-pointer transition-all"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>+ Добавить аккаунт Twitch</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          loadDemoAccounts();
+                          notifyHotReload("Загружен тестовый демо-аккаунт для проверки");
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition-all border border-slate-700"
+                      >
+                        <Sparkles className="w-4 h-4 text-purple-400" />
+                        <span>Загрузить тестовый демо-аккаунт</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : selectedAccount.streamers.length === 0 ? (
+                  <div className="p-6 text-center bg-slate-950 border border-slate-800/80 rounded-xl space-y-3.5 my-2">
+                    <div className="w-12 h-12 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center mx-auto text-purple-400">
+                      <Tv className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1">
+                      <h5 className="font-bold text-white text-sm">
+                        Нет отслеживаемых каналов для аккаунта {selectedAccount.username}
+                      </h5>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        Скрипт настроен отслеживать <strong>только каналы из ваших личных подписок Twitch</strong> за вычетом каналов из Черного Списка.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSyncFollowedChannels(selectedAccount.id)}
+                        disabled={isSyncingFollows}
+                        className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer shadow transition"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${isSyncingFollows ? "animate-spin" : ""}`} />
+                        <span>{isSyncingFollows ? "Синхронизация с Twitch..." : "🔄 Синхронизировать подписки Twitch"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncFollowsStatus(null);
+                          setShowFollowsSyncModal(true);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-purple-300 font-bold text-xs inline-flex items-center gap-2 cursor-pointer border border-purple-800/40 transition"
+                      >
+                        <FileCode2 className="w-4 h-4 text-purple-400" />
+                        <span>📋 Вставить список своих подписок</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto max-w-full">
+                  <table className="channel-table w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400 font-mono text-[10px] md:text-xs">
+                        <th className="pb-3 font-medium w-[32%] md:w-auto pr-0.5 md:pr-1">Стример</th>
+                        <th className="pb-3 font-medium text-center md:text-right w-[15%] md:w-auto">
+                          <span className="md:hidden">За стрим</span>
+                          <span className="hidden md:inline">Нафармлено за стрим</span>
+                        </th>
+                        <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
+                        <th className="pb-3 font-medium text-right w-[19%] md:w-auto pr-0 md:pr-1">
+                          <span className="md:hidden">Баланс</span>
+                          <span className="hidden md:inline">Текущий баланс</span>
+                        </th>
+                        <th className="pb-3 font-medium text-center w-[16%] md:w-auto">
+                          <span className="md:hidden">Стрик</span>
+                          <span className="hidden md:inline">Стрик просмотра</span>
+                        </th>
+                        <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
+                        <th className="pb-3 font-medium text-center w-[18%] md:w-auto">Действия</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-850">
+                      {onlineChannels.length > 0 ? (
+                        onlineChannels.map((st) => renderStreamerRow(st))
+                      ) : (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-xs font-mono text-slate-500">
+                            {channelQuery ? "Онлайн-каналы не найдены" : offlineChannels.length > 0 ? "Нет онлайн-каналов" : "Нет каналов"}
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
                 )}
               </div>
+
+              {/* Оффлайн-каналы: отдельный сворачиваемый блок, как отключённые дропы */}
+              {offlineChannels.length > 0 && (
+                <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowOfflineChannels((v) => !v)}
+                    aria-expanded={offlineExpanded}
+                    className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-xs font-bold text-slate-300">
+                      <span>⚪ Оффлайн-каналы</span>
+                      <span className="text-slate-400 font-mono">({offlineChannels.length})</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                        offlineExpanded ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {offlineExpanded && (
+                    <div className="mt-3 overflow-x-auto max-w-full">
+                      <table className="channel-table w-full table-fixed md:table-auto text-left text-[11px] sm:text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-slate-400 font-mono text-[10px] md:text-xs">
+                            <th className="pb-3 font-medium w-[32%] md:w-auto pr-0.5 md:pr-1">Стример</th>
+                            <th className="pb-3 font-medium text-center md:text-right w-[15%] md:w-auto">
+                              <span className="md:hidden">За стрим</span>
+                              <span className="hidden md:inline">Нафармлено за стрим</span>
+                            </th>
+                            <th className="pb-3 font-medium hidden md:table-cell">Категория</th>
+                            <th className="pb-3 font-medium text-right w-[19%] md:w-auto pr-0 md:pr-1">
+                              <span className="md:hidden">Баланс</span>
+                              <span className="hidden md:inline">Текущий баланс</span>
+                            </th>
+                            <th className="pb-3 font-medium text-center w-[16%] md:w-auto">
+                              <span className="md:hidden">Стрик</span>
+                              <span className="hidden md:inline">Стрик просмотра</span>
+                            </th>
+                            <th className="pb-3 font-medium text-center hidden md:table-cell">График канала</th>
+                            <th className="pb-3 font-medium text-center w-[18%] md:w-auto">Действия</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-850">
+                          {offlineChannels.map((st) => renderStreamerRow(st))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Отключённые вручную дропы: всегда можно возобновить фарм */}
               {disabledDropsList.length > 0 && (
@@ -6173,7 +6185,7 @@ export const WebPanelSimulator: React.FC = () => {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                           {minerSettings.notifications.telegram.events?.length || 0} из {TELEGRAM_EVENTS_LIST.length} активно
-                        </span>
+                        </span>
                       </div>
                     </div>
 
