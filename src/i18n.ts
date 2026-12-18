@@ -166,6 +166,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '💰 Больше': '💰 More',
     '💰 Меньше': '💰 Less',
     'Очистить поиск': 'Clear search',
+    '⚪ Оффлайн-каналы': '⚪ Offline channels',
+    'показать': 'show',
+    'скрыть': 'hide',
   },
   es: {
     '📊 Статистика поинтов (Дашборд)': '📊 Estadísticas de puntos (Panel)',
@@ -267,6 +270,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '💰 Больше': '💰 Más',
     '💰 Меньше': '💰 Menos',
     'Очистить поиск': 'Limpiar búsqueda',
+    '⚪ Оффлайн-каналы': '⚪ Canales offline',
+    'показать': 'mostrar',
+    'скрыть': 'ocultar',
   },
   de: {
     '📊 Статистика поинтов (Дашборд)': '📊 Punkte-Statistik (Dashboard)',
@@ -368,6 +374,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '💰 Больше': '💰 Mehr',
     '💰 Меньше': '💰 Weniger',
     'Очистить поиск': 'Suche löschen',
+    '⚪ Оффлайн-каналы': '⚪ Offline-Kanäle',
+    'показать': 'anzeigen',
+    'скрыть': 'ausblenden',
   },
   zh: {
     '📊 Статистика поинтов (Дашборд)': '📊 积分统计（仪表盘）',
@@ -469,6 +478,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '💰 Больше': '💰 多',
     '💰 Меньше': '💰 少',
     'Очистить поиск': '清除搜索',
+    '⚪ Оффлайн-каналы': '⚪ 离线频道',
+    'показать': '显示',
+    'скрыть': '隐藏',
   },
   fr: {
     '📊 Статистика поинтов (Дашборд)': '📊 Statistiques de points (Tableau de bord)',
@@ -570,6 +582,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '💰 Больше': '💰 Plus',
     '💰 Меньше': '💰 Moins',
     'Очистить поиск': 'Effacer la recherche',
+    '⚪ Оффлайн-каналы': '⚪ Chaînes hors ligne',
+    'показать': 'afficher',
+    'скрыть': 'masquer',
   },
 };
 

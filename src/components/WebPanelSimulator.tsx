@@ -3419,24 +3419,32 @@ export const WebPanelSimulator: React.FC = () => {
                         return rows.map((row) => {
                           if (row.kind === "toggle") {
                             return (
-                              <tr
-                                key="offline-toggle"
-                                className="channel-toggle-row cursor-pointer select-none bg-slate-950/60 hover:bg-slate-850/60 transition"
-                                onClick={() => setShowOfflineChannels((v) => !v)}
-                              >
-                                <td colSpan={7} className="py-2.5 px-1 sm:px-2">
-                                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono font-bold text-slate-400">
-                                    <span className="flex items-center gap-1.5">
-                                      {offlineExpanded ? (
-                                        <ChevronUp className="w-3.5 h-3.5" />
-                                      ) : (
-                                        <ChevronDown className="w-3.5 h-3.5" />
-                                      )}
-                                      ⚪ Оффлайн-каналы ({row.count}) —{" "}
-                                      {offlineExpanded ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
+                              <tr key="offline-toggle" className="channel-toggle-row bg-slate-950/40">
+                                <td colSpan={7} className="py-2 px-0.5 sm:px-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowOfflineChannels((v) => !v)}
+                                    aria-expanded={offlineExpanded}
+                                    title={offlineExpanded ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
+                                    className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 hover:border-slate-700 hover:bg-slate-900 px-2.5 py-1.5 text-left cursor-pointer transition-colors"
+                                  >
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <ChevronDown
+                                        className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-150 ${
+                                          offlineExpanded ? "rotate-180" : ""
+                                        }`}
+                                      />
+                                      <span className="text-[11px] sm:text-xs font-mono font-bold text-slate-300 truncate">
+                                        ⚪ Оффлайн-каналы
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded-md bg-slate-800 text-[10px] leading-none font-mono font-bold text-slate-300 shrink-0">
+                                        {row.count}
+                                      </span>
                                     </span>
-                                    <span className="text-slate-500 font-normal hidden sm:inline">A→Z</span>
-                                  </div>
+                                    <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                                      {offlineExpanded ? "скрыть" : "показать"} · A→Z
+                                    </span>
+                                  </button>
                                 </td>
                               </tr>
                             );
