@@ -3958,10 +3958,7 @@ export const WebPanelSimulator: React.FC = () => {
                     <span className="flex items-center gap-2 text-xs font-bold text-amber-300">
                       <Ban className="w-4 h-4 text-amber-400 shrink-0" />
                       <span>
-                        Отключённые дропы ({disabledDropsList.length}) — бот их не фармит и не забирает
-                        <span className="block sm:inline text-[10px] font-normal text-amber-400/70 font-mono sm:ml-2">
-                          {showDisabledDrops ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
-                        </span>
+                        Отключённые дропы ({disabledDropsList.length}) — убраны из плана фарма
                       </span>
                     </span>
                     {showDisabledDrops ? (
@@ -3970,6 +3967,9 @@ export const WebPanelSimulator: React.FC = () => {
                       <ChevronDown className="w-4 h-4 text-amber-400 shrink-0" />
                     )}
                   </button>
+                  <p className="mt-1.5 text-[10px] font-mono text-amber-400/70 leading-snug">
+                    Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.
+                  </p>
                   {showDisabledDrops && (
                   <div className="flex flex-wrap gap-2 mt-2.5">
                     {disabledDropsList.map((item) => {

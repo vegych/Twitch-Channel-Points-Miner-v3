@@ -169,6 +169,8 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '⚪ Оффлайн-каналы': '⚪ Offline channels',
     'показать': 'show',
     'скрыть': 'hide',
+    ') — убраны из плана фарма': ') — removed from the farm plan',
+    'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'A drop can start progressing again if the script visits the streamer\'s or game\'s channel.',
   },
   es: {
     '📊 Статистика поинтов (Дашборд)': '📊 Estadísticas de puntos (Panel)',
@@ -273,6 +275,8 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '⚪ Оффлайн-каналы': '⚪ Canales offline',
     'показать': 'mostrar',
     'скрыть': 'ocultar',
+    ') — убраны из плана фарма': ') — fuera del plan de farmeo',
+    'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop puede volver a progresar si el script entra en el canal del streamer o del juego.',
   },
   de: {
     '📊 Статистика поинтов (Дашборд)': '📊 Punkte-Statistik (Dashboard)',
@@ -377,6 +381,8 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '⚪ Оффлайн-каналы': '⚪ Offline-Kanäle',
     'показать': 'anzeigen',
     'скрыть': 'ausblenden',
+    ') — убраны из плана фарма': ') — aus dem Farmplan entfernt',
+    'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Ein Drop kann wieder Fortschritt sammeln, wenn das Skript den Kanal des Streamers oder des Spiels besucht.',
   },
   zh: {
     '📊 Статистика поинтов (Дашборд)': '📊 积分统计（仪表盘）',
@@ -481,6 +487,8 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '⚪ Оффлайн-каналы': '⚪ 离线频道',
     'показать': '显示',
     'скрыть': '隐藏',
+    ') — убраны из плана фарма': ') — 已从挂机计划中移除',
+    'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': '如果脚本进入主播或游戏频道，掉落的进度可能会重新开始累计。',
   },
   fr: {
     '📊 Статистика поинтов (Дашборд)': '📊 Statistiques de points (Tableau de bord)',
@@ -585,6 +593,8 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     '⚪ Оффлайн-каналы': '⚪ Chaînes hors ligne',
     'показать': 'afficher',
     'скрыть': 'masquer',
+    ') — убраны из плана фарма': ') — retirés du plan de farm',
+    'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop peut recommencer à progresser si le script visite la chaîne du streamer ou du jeu.',
   },
 };
 
