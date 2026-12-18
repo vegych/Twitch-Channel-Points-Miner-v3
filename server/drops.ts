@@ -95,6 +95,19 @@ export class DropsTracker {
   private endingNotified = new Map<string, string>();
   /** Отключённые вручную дропы: ключи campaignId:dropId. */
   private disabledDrops = new Set<string>();
+  /** Последние известные названия/прогресс дропов — чтобы отключённые дропы не теряли имя, когда кампания ушла из inventory. */
+  private dropMeta = new Map<
+    string,
+    {
+      name: string;
+      campaignName: string;
+      gameName: string;
+      campaignScope: CampaignScope;
+      channelLogins: string[];
+      requiredMinutes: number;
+      watchedMinutes: number;
+    }
+  >();
   /** Есть ли в кампании незавершённые включённые дропы (для watchPlan). */
   private campaignWatchable = new Map<string, boolean>();
 
@@ -118,6 +131,18 @@ export class DropsTracker {
         percents?: Record<string, number>;
         ending?: Record<string, string>;
         disabled?: string[];
+        meta?: Record<
+          string,
+          {
+            name?: string;
+            campaignName?: string;
+            gameName?: string;
+            campaignScope?: string;
+            channelLogins?: string[];
+            requiredMinutes?: number;
+            watchedMinutes?: number;
+          }
+        >;
       };
       for (const [key, value] of Object.entries(raw.claims ?? {})) {
         if (value === 'success' || value === 'not-connected' || value === 'failed') {
@@ -133,6 +158,20 @@ export class DropsTracker {
       }
       for (const key of Array.isArray(raw.disabled) ? raw.disabled : []) {
         if (typeof key === 'string' && key) this.disabledDrops.add(key);
+      }
+      for (const [key, value] of Object.entries(raw.meta ?? {})) {
+        if (!key || !value || typeof value !== 'object') continue;
+        this.dropMeta.set(key, {
+          name: String(value.name ?? ''),
+          campaignName: String(value.campaignName ?? ''),
+          gameName: String(value.gameName ?? ''),
+          campaignScope: value.campaignScope === 'channel' ? 'channel' : 'global',
+          channelLogins: Array.isArray(value.channelLogins)
+            ? value.channelLogins.map((login) => String(login)).filter(Boolean)
+            : [],
+          requiredMinutes: Number(value.requiredMinutes) || 0,
+          watchedMinutes: Number(value.watchedMinutes) || 0,
+        });
       }
     } catch {
       // файла ещё нет или он повреждён — начнём с чистого состояния
@@ -159,6 +198,7 @@ export class DropsTracker {
         percents: Object.fromEntries(this.lastPercent),
         ending: Object.fromEntries(this.endingNotified),
         disabled: [...this.disabledDrops],
+        meta: Object.fromEntries(this.dropMeta),
       };
       await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
       await fs.rename(tmp, file);
@@ -212,6 +252,24 @@ export class DropsTracker {
     return `${campaignId}:${dropId}`;
   }
 
+  /** Запоминает название, тип и прогресс дропа для списка отключённых. */
+  private rememberMeta(drop: DropProgress): void {
+    const key = this.dropKey(drop.campaignId, drop.dropId);
+    const next = {
+      name: drop.name,
+      campaignName: drop.campaignName,
+      gameName: String(drop.gameName ?? ''),
+      campaignScope: drop.campaignScope,
+      channelLogins: drop.channelLogins,
+      requiredMinutes: drop.requiredMinutes,
+      watchedMinutes: drop.watchedMinutes,
+    };
+    const prev = this.dropMeta.get(key);
+    if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+    this.dropMeta.set(key, next);
+    this.scheduleSave();
+  }
+
   isDropDisabled(campaignId: string, dropId: string): boolean {
     return this.disabledDrops.has(this.dropKey(campaignId, dropId));
   }
@@ -247,16 +305,17 @@ export class DropsTracker {
       const found = this.lastResult.find(
         (drop) => drop.campaignId === campaignId && drop.dropId === dropId,
       );
+      const meta = this.dropMeta.get(key);
       out.push({
         campaignId,
         dropId,
-        name: found?.name ?? dropId,
-        campaignName: found?.campaignName ?? campaignId,
-        gameName: found?.gameName ?? '',
-        campaignScope: found?.campaignScope ?? 'global',
-        channelLogins: found?.channelLogins ?? [],
-        requiredMinutes: found?.requiredMinutes ?? 0,
-        watchedMinutes: found?.watchedMinutes ?? 0,
+        name: found?.name ?? meta?.name ?? dropId,
+        campaignName: found?.campaignName ?? meta?.campaignName ?? campaignId,
+        gameName: found?.gameName ?? meta?.gameName ?? '',
+        campaignScope: found?.campaignScope ?? meta?.campaignScope ?? 'global',
+        channelLogins: found?.channelLogins ?? meta?.channelLogins ?? [],
+        requiredMinutes: found?.requiredMinutes ?? meta?.requiredMinutes ?? 0,
+        watchedMinutes: found?.watchedMinutes ?? meta?.watchedMinutes ?? 0,
       });
     }
     return out;
@@ -281,9 +340,11 @@ export class DropsTracker {
   ): Promise<{ changed: boolean; name: string }> {
     const key = this.dropKey(campaignId, dropId);
     const was = this.disabledDrops.has(key);
-    let name = this.lastResult.find(
+    const currentDrop = this.lastResult.find(
       (drop) => drop.campaignId === campaignId && drop.dropId === dropId,
-    )?.name ?? dropId;
+    );
+    if (currentDrop) this.rememberMeta(currentDrop);
+    let name = currentDrop?.name ?? this.dropMeta.get(key)?.name ?? dropId;
 
     if (was !== disabled) {
       if (disabled) this.disabledDrops.add(key);
@@ -597,6 +658,7 @@ export class DropsTracker {
     }
 
     if (result.length) {
+      for (const drop of result) this.rememberMeta(drop);
       this.lastResult = result;
       emitEvent({
         type: 'drops',

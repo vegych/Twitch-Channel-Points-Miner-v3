@@ -1,7 +1,7 @@
 {
   "name": "twitch-miner-panel",
   "private": true,
-  "version": "1.6.45",
+  "version": "1.6.46",
   "type": "module",
   "description": "Twitch Channel Points Miner v3 (TCPM v3) with drops, streaks, AI prediction bets and a local web panel.",
   "engines": {

@@ -3419,16 +3419,16 @@ export const WebPanelSimulator: React.FC = () => {
                         return rows.map((row) => {
                           if (row.kind === "toggle") {
                             return (
-                              <tr key="offline-toggle" className="channel-toggle-row bg-slate-950/40">
-                                <td colSpan={7} className="py-2 px-0.5 sm:px-1">
+                              <tr key="offline-toggle" className="channel-toggle-row bg-slate-950/50 hover:bg-slate-900/60 border-b border-slate-800 transition-colors">
+                                <td colSpan={7} className="py-0 px-1 sm:px-2">
                                   <button
                                     type="button"
                                     onClick={() => setShowOfflineChannels((v) => !v)}
                                     aria-expanded={offlineExpanded}
                                     title={offlineExpanded ? "нажми, чтобы скрыть" : "нажми, чтобы раскрыть"}
-                                    className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 hover:border-slate-700 hover:bg-slate-900 px-2.5 py-1.5 text-left cursor-pointer transition-colors"
+                                    className="w-full flex items-center justify-between gap-2 py-2.5 text-left cursor-pointer"
                                   >
-                                    <span className="flex items-center gap-2 min-w-0">
+                                    <span className="flex items-center gap-1.5 min-w-0">
                                       <ChevronDown
                                         className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-150 ${
                                           offlineExpanded ? "rotate-180" : ""
