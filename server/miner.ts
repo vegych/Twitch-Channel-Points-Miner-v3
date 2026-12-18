@@ -364,10 +364,12 @@ export class AccountRuntime {
     // Оба слота — на стрики, причём по кругу: первым идёт канал, который
     // мы меньше всего смотрели с момента выхода в эфир.
     const streakWatched = new Map<string, number>();
+    const streakSince = new Map<string, number>();
     for (const channel of live) {
       const pending = this.streakPending.get(channel.channelId);
       if (pending && this.settingsFor(channel.login).watchStreak !== false) {
         streakWatched.set(channel.login.toLowerCase(), pending.watchedMs);
+        streakSince.set(channel.login.toLowerCase(), pending.since);
       }
     }
 
@@ -381,7 +383,11 @@ export class AccountRuntime {
       const left = streakWatched.get(a.login.toLowerCase()) ?? 0;
       const right = streakWatched.get(b.login.toLowerCase()) ?? 0;
       if (left !== right) return left - right;
-      // При равном прогрессе (например, после рестарта) — канал с бо́льшим балансом.
+      // Новый онлайн-канал (меньше просмотрено / позже начал) идёт первым,
+      // после его стрика возвращаемся к остальным.
+      const leftSince = streakSince.get(a.login.toLowerCase()) ?? 0;
+      const rightSince = streakSince.get(b.login.toLowerCase()) ?? 0;
+      if (leftSince !== rightSince) return rightSince - leftSince;
       return b.points - a.points;
     });
 
@@ -713,10 +719,9 @@ export class AccountRuntime {
   }
 
   /**
-   * Считаем «досмотр» вышедшего в эфир канала. Держим канал в очереди стриков,
-   * пока Twitch не пришлёт WATCH_STREAK (или пока не выйдет страховочный лимит):
-   * раньше очередь снималась ровно на 7 минутах, и если событие Twitch
-   * задерживалось, канал переставали смотреть до получения бонуса.
+   * Считаем «досмотр» вышедшего в эфир канала. Канал остаётся в очереди
+   * стриков до получения WATCH_STREAK или конца стрима: по времени очередь
+   * не снимаем, только накапливаем прогресс для порядка обхода.
    */
   private trackStreakWatch(channelId: string): void {
     const pending = this.streakPending.get(channelId);
@@ -724,20 +729,6 @@ export class AccountRuntime {
 
     const tickMs = Math.max(10, Number(this.config.minerSettings?.watchTickSeconds ?? 20)) * 1000;
     pending.watchedMs += tickMs;
-
-    if (pending.watchedMs >= 15 * 60_000) {
-      this.streakPending.delete(channelId);
-      const login = this.tracked.get(channelId)?.login ?? channelId;
-      log(
-        'warn',
-        `[${this.account.username}] стрик ${login}: WATCH_STREAK не пришёл за 15 мин просмотра — снимаю из очереди`,
-        {
-          category: 'SYSTEM',
-          accountId: this.account.id,
-          streamer: login,
-        },
-      );
-    }
   }
 
   /** Ошибки просмотра не должны спамить каждые 20 секунд. */
@@ -952,6 +943,8 @@ export class AccountRuntime {
         !this.streakPending.has(channel.channelId)
       ) {
         this.streakPending.set(channel.channelId, { since: Date.now(), watchedMs: 0 });
+        // Новый онлайн-канал сразу берём в слоты, а старые вернём после его стрика.
+        this.targetsUntil = 0;
       }
     }
 
@@ -1032,6 +1025,7 @@ export class AccountRuntime {
       // но только если за этот стрим бонус ещё не получен.
       if (previous !== true && !this.isStreakAwarded(login) && !this.streakPending.has(channelId)) {
         this.streakPending.set(channelId, { since: now, watchedMs: 0 });
+        this.targetsUntil = 0;
       }
 
       const points = await this.pointsFor(login);
@@ -1240,6 +1234,8 @@ export class AccountRuntime {
         });
       }
       this.streakPending.delete(earned.channelId);
+      // Освободился слот — сразу пересобираем цели под следующие стрики/дропы.
+      this.targetsUntil = 0;
     }
 
     void this.deps.points.add({
