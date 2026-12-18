@@ -37,7 +37,17 @@ export function classifyTelegramEvent(event: any): string | null {
   }
 
   if (category === 'BET') {
-    if (message.includes('ИИ уверен') || message.includes('ИИ не уверен')) return 'AI_REASONING';
+    if (
+      message.includes('ИИ уверен') ||
+      message.includes('ИИ не уверен') ||
+      message.includes('ИИ не ставит') ||
+      message.includes('ИИ не ответил') ||
+      message.includes('ИИ: квота') ||
+      message.includes('ИИ пропущен') ||
+      message.includes('ИИ на паузе')
+    ) {
+      return 'AI_REASONING';
+    }
     // Новый формат TCPM: 📊 EventPrediction: … - Result: WIN/LOSE/REFUND, Gained: …
     if (/Result:\s*WIN/i.test(message)) return 'BET_WIN';
     if (/Result:\s*LOSE/i.test(message)) return 'BET_LOSE';

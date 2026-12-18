@@ -1639,10 +1639,16 @@ export class AccountRuntime {
             accountId: this.account.id,
             channelLogin,
           });
+        } else if (finalAdvice.confidence >= threshold) {
+          // ИИ уверенно отказался ставить (SKIP) — это отличается от низкой уверенности.
+          log('info', `🤖 ИИ не ставит (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Дальше решает стратегия.`, {
+            category: 'BET',
+            accountId: this.account.id,
+            channelLogin,
+          });
         } else {
-          // ИИ не уверен или просит SKIP — не пропускаем предикшн,
-          // а отдаём выбор обычной стратегии (она уже посчитана выше).
-          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Ставим по стратегии.`, {
+          // ИИ не уверен — не пропускаем предикшн, а отдаём выбор обычной стратегии.
+          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Дальше решает стратегия.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
