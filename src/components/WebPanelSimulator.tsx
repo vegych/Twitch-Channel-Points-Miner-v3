@@ -602,7 +602,7 @@ export const WebPanelSimulator: React.FC = () => {
       id: "log-sys-start",
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
       category: "SYSTEM",
-      text: "⏳ Ожидание событий от сервера. Логи приходят из Twitch через WebSocket.",
+      text: "⏳ Ждём события от Twitch. Логи приходят по WebSocket.",
       colorClass: "text-purple-300 font-semibold",
     },
   ]);
@@ -888,8 +888,8 @@ export const WebPanelSimulator: React.FC = () => {
       if (!key && provider !== "ollama") {
         setAiConnectionTestResult({
           success: false,
-          message: `❌ Ошибка: Не указан API Ключ для сервиса ${provider.toUpperCase()}`,
-          details: "Пожалуйста, введите корректный API Ключ в поле выше и нажмите кнопку проверки снова.",
+          message: `❌ Не указан API-ключ для ${provider.toUpperCase()}`,
+          details: "Вставьте ключ в поле выше и нажмите «Проверить» ещё раз.",
         });
         setIsTestingAiConnection(false);
         return;
@@ -898,9 +898,9 @@ export const WebPanelSimulator: React.FC = () => {
       const latency = Math.floor(140 + Math.random() * 210);
       setAiConnectionTestResult({
         success: true,
-        message: `✅ Подключение к ИИ Сервису ${provider.toUpperCase()} (${currentAiConf.modelName}) успешно установлено!`,
+        message: `✅ ${provider.toUpperCase()} (${currentAiConf.modelName}) отвечает`,
         latencyMs: latency,
-        details: `[HTTP 200 OK] Ping: ${latency}ms | Model: ${currentAiConf.modelName} | API Token verified | Готов к оценке коэффициентов.`,
+        details: `HTTP 200 · ${latency} мс · ключ принят · модель ${currentAiConf.modelName} готова к работе.`,
       });
       setIsTestingAiConnection(false);
     }, 850);
@@ -1167,7 +1167,7 @@ export const WebPanelSimulator: React.FC = () => {
           setSelectedAccountId(newAccount.id);
           saveConfigToServer({ accounts: nextAccs });
 
-          notifyHotReload(`🎉 Аккаунт ${data.username} успешно авторизован через twitch.tv/activate! Подписок: ${streamers.length}`);
+          notifyHotReload(`🎉 Аккаунт ${data.username} добавлен через twitch.tv/activate. Подписок: ${streamers.length}.`);
           setTimeout(() => {
             handleCheckLiveStreams();
           }, 300);
@@ -1351,7 +1351,7 @@ export const WebPanelSimulator: React.FC = () => {
           id: `log-nosync-${Date.now()}`,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
           category: "SYSTEM",
-          text: "⛔ Демо-режим отключён. Сначала авторизуйте аккаунт через twitch.tv/activate — каналы подтянутся из ваших реальных подписок.",
+          text: "Сначала добавьте аккаунт через twitch.tv/activate — каналы подтянутся из ваших подписок.",
           colorClass: "text-rose-400 font-bold",
         },
         ...prev,
@@ -1625,7 +1625,7 @@ export const WebPanelSimulator: React.FC = () => {
   const notifyHotReload = (msg?: string) => {
     if (!hotReloadActive) return;
     setLiveSyncMessage(
-      msg || "⚡ Изменения синхронизированы на лету через REST API (miner.py обновлять не нужно!)",
+      msg || "Изменения применены сразу, перезапуск не нужен.",
     );
     setTimeout(() => setLiveSyncMessage(null), 3000);
   };
@@ -1643,8 +1643,8 @@ export const WebPanelSimulator: React.FC = () => {
       category: "SYSTEM" as const,
       text:
         nextStatus === "running"
-          ? `🟢 [ЗАПУСК] Процесс автоматического фарма запущен для аккаунта "${target.username}". Отслеживается каналов: ${target.streamers.length} (из них в эфире: ${onlineCount}).`
-          : `⏸ [ОСТАНОВКА] Процесс автоматического фарма остановлен пользователем для аккаунта "${target.username}". Все операции сбора очков на паузе.`,
+          ? `🟢 Фарм запущен для «${target.username}». Каналов: ${target.streamers.length}, в эфире: ${onlineCount}.`
+          : `⏸ Фарм остановлен для «${target.username}». Сбор очков и дропов на паузе.`,
       colorClass: nextStatus === "running" ? "text-emerald-400 font-bold" : "text-amber-400 font-semibold",
     };
 

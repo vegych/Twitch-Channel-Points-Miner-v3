@@ -27,9 +27,9 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           setHint(
             data.telegramError ||
               (data.miniAppEnabled
-                ? "Откройте бота и нажмите «Панель» — вход произойдёт автоматически."
+                ? "Откройте бота и нажмите «Панель»."
                 : data.local === false
-                  ? "Панель открыта не с этого устройства. Используйте exe/APK или локальный браузер."
+                  ? "Эта панель открыта не с того устройства. Запустите exe/APK или откройте её на самом компьютере."
                   : ""),
           );
           setState("telegram");
@@ -84,8 +84,8 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           </h1>
           <p className="text-xs text-slate-400 leading-relaxed">
             {telegramPanel
-              ? "Откройте бота и нажмите «Панель». Прямой доступ по адресу закрыт — это защита OAuth-токена."
-              : "Откройте exe/APK или локальную панель на этом устройстве."}
+              ? "Откройте бота и нажмите «Панель». По прямой ссылке вход закрыт, чтобы не светить OAuth-токен."
+              : "Запустите exe/APK или откройте панель на этом устройстве."}
           </p>
           {hint && (
             <p className="text-[11px] text-amber-400/90 leading-relaxed border-t border-slate-800 pt-3">

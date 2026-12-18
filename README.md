@@ -1,31 +1,28 @@
 # Twitch Channel Points Miner v3 (TCPM v3)
 
-Self-hosted Twitch Channel Points miner with a local web panel, AI-powered predictions, automatic drops, raids and watch streaks.
+Twitch Channel Points miner that runs on your own computer or server. It farms points, watch streaks, drops, chests, raids and predictions, and uses AI to help with prediction bets. The interface is a local web panel (browser or app window); Telegram only forwards logs.
 
-This is a fork/rewrite of the classic Twitch Channel Points Miner idea: the mining engine runs locally, the interface is a browser/WebView panel, and Telegram only forwards logs. 2FA is gone; the local panel opens without a password, and the Mini App authenticates through Telegram.
+This is a TypeScript rewrite of the original Twitch Channel Points Miner idea. There is no 2FA: the local panel opens without a password, and the Mini App signs in through Telegram.
 
 ## Features
 
-- **Watch time and points** — player session emulation (spade + HLS chunks), up to two channels at once.
-- **Watch streaks** — queue, per-day deduplication, priority by progress and channel balance.
-- **Drops** — only `WATCH` campaigns; one pinned channel per campaign; playback session is cached so Twitch actually counts minutes.
-- **Chests, raids, moments** — claimed from real PubSub events, no timers or fake data.
-- **AI predictions** — two chat-analysis passes, Gemini or any OpenAI-compatible API (OpenAI, DeepSeek, Ollama).
-- **Bet controls** — strategy, limits, stealth, and bet timing:
-  - N seconds before the window closes;
-  - N seconds after it opens;
-  - when N% of the window remains.
-- **Plain watch order** — points descending/ascending, follow date, or random.
-- **Telegram bot** — forwards log lines; when `MINIAPP_URL` is set it also installs the Mini App menu button. No chat commands.
-- **Local panel** — exe/apk open the UI without a password; listens on `127.0.0.1` by default.
-- **No hardcoded channels** — the channel list is synchronized from your Twitch follows.
+- Watches up to two channels at once and collects points by emulating a player session (spade + HLS chunks).
+- Handles watch streaks, including the queue and per-day deduplication.
+- Farms `WATCH` drops, with one pinned channel per campaign and a cached playback session so Twitch counts the minutes.
+- Claims chests, raids and moments from real PubSub events. No timers or fake data.
+- Asks AI to analyze the prediction chat in two passes. Works with Gemini or any OpenAI-compatible API (OpenAI, DeepSeek, Ollama).
+- Bet controls: strategy, limits, stealth, and timing N seconds before the window closes, N seconds after it opens, or when N% of the window remains.
+- Plain watch order: points high to low or low to high, follow date, random, or your own channel order.
+- Telegram bot forwards log lines and installs the Mini App menu button when `MINIAPP_URL` is set. It does not take chat commands.
+- Local panel: exe and APK open the UI without a password and listen on `127.0.0.1` by default.
+- Channel list comes from your Twitch follows; nothing is hardcoded.
 
 ## Requirements
 
 - Linux x64 (glibc) or Windows x64.
 - A Telegram bot token and your Telegram chat id.
 - Optional: an always-on PC, mini-PC or VPS for 24/7 farming.
-- Node.js is **not** required for release builds — the Linux binary and Windows `.exe` are self-contained.
+- Node.js is not needed for release builds. The Linux binary and Windows `.exe` are self-contained.
 
 ## Linux quick start
 
@@ -69,7 +66,7 @@ systemctl restart twitch-miner
 systemctl stop twitch-miner
 ```
 
-`Restart=always`, `RestartSec=5` and `StartLimitIntervalSec=0` are set, so the miner survives crashes, SSH disconnects and reboots.
+The service uses `Restart=always`, `RestartSec=5` and `StartLimitIntervalSec=0`, so it comes back after a crash, an SSH disconnect or a reboot.
 
 ## Windows quick start
 
@@ -80,24 +77,24 @@ systemctl stop twitch-miner
    PANEL_LOCAL_ONLY=true
    ```
    For Telegram logs, fill in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. Run `TCPM-v3.exe`. On Windows the panel opens automatically as a standalone app window (Edge/Chrome `--app` mode, separate profile); if neither is found it falls back to the default browser. `OPEN_BROWSER=false` disables auto-open.
+3. Run `TCPM-v3.exe`. On Windows the panel opens as a standalone app window through Edge or Chrome in `--app` mode, using its own profile. If neither browser is installed, it opens in the default browser. Set `OPEN_BROWSER=false` to turn off auto-open.
 
-Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. The panel listens on `http://127.0.0.1:3000` only by default.
+Data (`config.json`, `logs.json`, `points.json`, `bets.json`, `certs/`, `.env`) is stored in the folder with the executable. By default the panel only listens on `http://127.0.0.1:3000`.
 
-The panel is local-only: do not forward the port. Requests via Cloudflare and non-localhost are blocked.
+Keep the panel local: don't forward the port. Requests through Cloudflare or from anything other than localhost are blocked.
 
 > The executable is not code-signed. Windows SmartScreen/Defender may ask for confirmation — choose “More info → Run anyway” if you trust the build.
 
 ## Android (POC)
 
-A standalone APK: the same Node server runs inside the app and the UI opens in a WebView. No PC is needed; Telegram is used only for logs.
+The APK runs the same Node server inside the app and shows the UI in a WebView. It does not need a PC; Telegram is only used for logs.
 
 - Build instructions: [`android/README.md`](android/README.md).
 - Requires `arm64-v8a`, Android 8+.
-- The app holds a foreground service, wake lock and Wi-Fi lock.
-- Battery and traffic usage will be higher than usual: keep the phone charging and on Wi-Fi.
-- Do not run the PC version and the Android version at the same time with the same Twitch account and Telegram bot.
-- This is a POC build; regular releases need a permanent keystore.
+- The app keeps a foreground service, wake lock and Wi-Fi lock running.
+- Expect higher battery and traffic use. Keep the phone charging and on Wi-Fi.
+- Don't run the PC version and the Android version at the same time with the same Twitch account and Telegram bot.
+- This is a POC build. Regular releases need a permanent keystore.
 
 ## Telegram setup
 
@@ -121,9 +118,9 @@ MINIAPP_URL=https://your-tunnel
 2. Put its URL into `MINIAPP_URL` and restart the panel.
 3. The bot installs the Mini App menu button.
 
-No manual password is needed for the Mini App: Telegram signs `initData`, and the server verifies the signature and your id. For a regular remote browser, set `PANEL_PASSWORD` as well.
+The Mini App doesn't need a manual password. Telegram signs `initData`, and the server checks the signature and your id. For a regular remote browser, also set `PANEL_PASSWORD`.
 
-The Windows exe and Android APK do not use the Mini App: they have a local UI and Telegram logs only.
+The Windows exe and Android APK don't use the Mini App. They have a local UI and only send logs to Telegram.
 
 ## Twitch authorization
 
@@ -135,14 +132,14 @@ The panel uses Twitch device flow:
 
 ## Security
 
-- `config.json` contains OAuth tokens; `.env` contains bot and AI keys. Both are created with owner-only permissions and are excluded from git.
-- Local exe/apk need no password: localhost requests bypass auth.
-- The Mini App needs no manual password: the server verifies Telegram `initData` and optional `TELEGRAM_ALLOWED_IDS`.
-- Remote browser outside Telegram: set `PANEL_PASSWORD` and `PANEL_LOCAL_ONLY=false`.
-- 2FA/TOTP is removed.
-- Do not expose the port without `PANEL_PASSWORD` or the Mini App.
-- Do not run the Python TCPM and this miner on the same account at the same time.
-- Back up `config.json` before upgrades.
+- `config.json` holds OAuth tokens and `.env` holds bot and AI keys. Both are created with owner-only permissions and excluded from git.
+- Local exe and APK don't ask for a password; localhost requests skip auth.
+- The Mini App doesn't ask for a password either. The server verifies Telegram `initData` and, if set, `TELEGRAM_ALLOWED_IDS`.
+- For a remote browser outside Telegram, set `PANEL_PASSWORD` and `PANEL_LOCAL_ONLY=false`.
+- 2FA/TOTP has been removed.
+- Don't expose the port without `PANEL_PASSWORD` or the Mini App.
+- Don't run the Python TCPM and this miner on the same account at the same time.
+- Back up `config.json` before upgrading.
 
 ## Building from source
 
@@ -172,7 +169,7 @@ scripts/               release builds, installer, Cloudflare helpers
 
 ## Languages
 
-The panel, Telegram bot and key notifications support six languages:
+The panel, Telegram bot and main notifications are available in six languages:
 
 | Code | Language |
 |---|---|
@@ -183,15 +180,15 @@ The panel, Telegram bot and key notifications support six languages:
 | `zh` | 中文 |
 | `fr` | Français |
 
-Switch the language in **Settings → language selector** (top right). The choice is stored in `config.json → minerSettings.language` and is applied to the panel and notifications without restarting the service.
+Pick a language in Settings (top right). The choice is saved in `config.json → minerSettings.language` and applies to the panel and notifications without a restart.
 
-UI strings live in `src/i18n.ts`, server messages in `server/i18n.ts` — add a new phrase there to extend the translation.
+UI strings live in `src/i18n.ts`; server messages live in `server/i18n.ts`. Add a phrase there to extend the translation.
 
 ## Time zone
 
-The **“farmed today”** counter resets at 00:00 in the selected IANA time zone. Default: `Europe/Moscow`.
+The “farmed today” counter resets at 00:00 in the selected IANA time zone. The default is `Europe/Moscow`.
 
-Change it in **Settings → Priority & IRC → Time zone**. The setting is stored as `minerSettings.timezone` and applies to all accounts; it also affects day boundaries in the points history and the “streak today” flag.
+You can change it in Settings → Priority & IRC → Time zone. The value is stored as `minerSettings.timezone`, applies to all accounts, and also sets the day boundaries for points history and the “streak today” flag.
 
 ### Importing history from the old Python miner
 
@@ -206,54 +203,54 @@ python3 import-analytics.py \
 systemctl restart twitch-miner
 ```
 
-The panel will show daily earnings per channel (last 90 days) and merge new events automatically.
+The panel shows daily earnings per channel for the last 90 days and merges new events as they arrive.
 
 ## Proxy
 
-Two layers are supported: a **global default proxy** and **per-account proxy profiles**.
+There are two layers: a global default proxy and per-account proxy profiles.
 
-**Settings → Accounts → 🌐 Proxy profiles** — add any number of HTTP/HTTPS proxies:
+In Settings → Accounts → 🌐 Proxy profiles you can add any number of HTTP/HTTPS proxies:
 
 ```
 http://user:pass@host:8080
 https://host:443
 ```
 
-**Settings → Accounts → Proxy of this account** — choose a primary profile and optional fallbacks. Each account can send only the parts it needs through the proxy:
+In Settings → Accounts → Proxy of this account, choose a primary profile and optional fallbacks. Each account can route only the traffic it needs through the proxy:
 
-- **Twitch** — GQL, Helix, HLS segments, PubSub WebSocket, IRC;
-- **AI** — Gemini / OpenAI-compatible requests;
-- **Telegram** — Bot API.
+- Twitch: GQL, Helix, HLS segments, PubSub WebSocket, IRC.
+- AI: Gemini or OpenAI-compatible requests.
+- Telegram: Bot API.
 
-Selected proxies are tried in order. If a proxy is unreachable or rejects authorization, the next one is used; if all fail, that request goes directly so farming does not stop. A failed proxy is retried after one minute. Changing a binding reconnects PubSub/IRC so the whole account keeps one egress route.
+Proxies are tried in order. If one is unreachable or rejects authorization, the next one is used. If all fail, the request goes direct so farming keeps running. A failed proxy is retried after one minute. Changing a binding reconnects PubSub and IRC so the whole account keeps one egress route.
 
-The global proxy in **Settings → Priority & IRC** is used by accounts without a personal binding. `PROXY_URL` in `.env` overrides the global setting. The global proxy is applied at startup; restart the service after changing it, while per-account profiles apply immediately.
+Accounts without a personal binding use the global proxy from Settings → Priority & IRC. `PROXY_URL` in `.env` overrides the global setting. The global proxy is read at startup, so restart the service after changing it; per-account profiles apply right away.
 
-- Cloudflare Tunnel is no longer used; external requests are blocked.
-- SOCKS5/VLESS are not accepted directly: run sing-box/Xray and point the field to its local HTTP inbound, e.g. `http://127.0.0.1:1081`.
+- Cloudflare Tunnel is no longer used and external requests are blocked.
+- SOCKS5 and VLESS aren't accepted directly. Run sing-box or Xray and point the field to its local HTTP inbound, for example `http://127.0.0.1:1081`.
 
 ## Updates
 
-The panel checks the latest stable GitHub release on startup and every 6 hours.
+The panel checks the latest stable GitHub release at startup and every 6 hours.
 
-- When a newer version appears, a single message is sent to Telegram and written to the panel log:
+- When a newer version is available, it sends one Telegram message and writes the same line to the panel log:
   `🔔 Update available v1.2.2 (installed v1.2.1): <release link>`
-- The notification is sent once per version; the mark is stored in `updates.json` and survives restarts.
+- Each version is announced once. The marker is stored in `updates.json` and survives restarts.
 - A green `⬆ vX.Y.Z` badge appears next to the current version in the panel header and links to the release.
-- The check uses the global proxy or the first enabled account proxy profile, and retries directly if the proxy is unavailable.
+- The check goes through the global proxy or the first enabled account proxy profile. If the proxy is unavailable, it retries directly.
 
 ## Credits and borrowed ideas
 
-This project is an independent TypeScript implementation: no source code was copied. The following projects inspired formats, algorithms and UI concepts:
+This is a separate TypeScript implementation; no source code was copied. These projects inspired some formats, algorithms and UI ideas:
 
-| Project | What was borrowed |
+| Project | What inspired it |
 |---|---|
-| **Twitch Channel Points Miner v2** (`rdavydov/Twitch-Channel-Points-Miner-v2`) | Log formats (`🚀 +10 → …`, `📊 EventPrediction …`), the streamer-settings cascade, device-flow authorization, bet strategies and streamer priority ideas |
-| **TwitchDropsMiner** (`DevilXD/TwitchDropsMiner`) | Drop mining through one cached playback session per stream, HEAD requests for every HLS segment, choosing the lowest quality from the last playlist entry, scheduling by remaining minutes |
-| **TCPM forks/derivatives** (Timonade, mpforce1, zarmstrong — referenced in the UI) | Ideas for AI prediction hooks and analytics panels; only concepts are shown, not their code |
+| Twitch Channel Points Miner v2 (`rdavydov/Twitch-Channel-Points-Miner-v2`) | Log formats (`🚀 +10 → …`, `📊 EventPrediction …`), the streamer-settings cascade, device-flow authorization, bet strategies and streamer priority |
+| TwitchDropsMiner (`DevilXD/TwitchDropsMiner`) | Drop mining with one cached playback session per stream, HEAD requests for each HLS segment, picking the lowest quality from the last playlist entry, scheduling by remaining minutes |
+| TCPM forks and derivatives (Timonade, mpforce1, zarmstrong, referenced in the UI) | Ideas for AI prediction hooks and analytics panels; only the concepts are used, not their code |
 
-Everything else — the Node.js backend, Telegram log forwarding, AI advisor, scheduler and builds — is original.
+The Node.js backend, Telegram log forwarding, AI advisor, scheduler and builds are original work.
 
 ## Disclaimer
 
-Automating Twitch viewing may violate the Twitch Terms of Service. Use at your own risk, preferably on an account you can afford to lose. The authors provide no warranty.
+Automating Twitch viewing may violate the Twitch Terms of Service. Use it at your own risk, preferably on an account you can afford to lose. The authors provide no warranty.

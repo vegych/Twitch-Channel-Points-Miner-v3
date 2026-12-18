@@ -1,7 +1,7 @@
 {
   "name": "Twitch Channel Points Miner v3",
   "short_name": "TCPM v3",
-  "description": "Twitch Channel Points Miner v3 (TCPM v3) — points, streaks, drops and AI predictions",
+  "description": "Twitch Channel Points Miner v3 (TCPM v3): points, streaks, drops and AI prediction bets.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#090d16",
