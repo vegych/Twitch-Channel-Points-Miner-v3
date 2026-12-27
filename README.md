@@ -30,17 +30,25 @@ This is a TypeScript rewrite of the original Twitch Channel Points Miner idea. T
 mkdir -p twitch-miner
 tar -xzf TCPM-v3-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
-sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
+sudo bash ./install.sh --bot-token "123456:ABC..." --chat-id 123456789
 ```
+
+By default the installer puts the panel behind direct HTTPS on port 8443 with a Let's Encrypt certificate:
+
+- if `--domain` is omitted, the installer detects the server's public IPv4 and uses `<ip-with-dashes>.sslip.io`;
+- port 80 must be free for the initial HTTP-01 check;
+- with `--domain your.domain`, the DNS record must already point to the server's IP;
+- `--email you@example.com` is optional, `--https-port` changes 8443;
+- `certbot.timer` renews the certificate and the deploy hook copies it into `certs/` and restarts `twitch-miner`;
+- the local panel stays on `http://127.0.0.1:3000`; `.env` gets `USE_HTTPS=true`, `HTTPS_PORT=8443`, `HTTPS_HOST=0.0.0.0`, `PANEL_LOCAL_ONLY=false` and `MINIAPP_URL=https://<domain>:8443`.
 
 What the installer does:
 
 1. copies the binary, `dist/`, docs and scripts to `/opt/twitch-miner`;
 2. creates `.env` from `.env.example` (existing `.env` is never overwritten);
-3. installs `cloudflared` if missing;
+3. installs `certbot` if missing, obtains the certificate and configures its renewal hook;
 4. registers and enables `twitch-miner.service` in systemd;
-5. for `--tunnel quick` also registers `twitch-miner-tunnel.service`;
-6. starts everything and prints the status.
+5. starts everything and prints the status and Mini App URL.
 
 Useful options:
 
@@ -48,14 +56,16 @@ Useful options:
 sudo bash ./install.sh \
   --dir /opt/twitch-miner \
   --port 3000 \
+  --https-port 8443 \
+  --domain miner.example.com \
+  --email you@example.com \
   --bot-token "..." \
   --chat-id 123456789 \
   --allowed-ids "123456789" \
-  --gemini-key "AIza..." \
-  --tunnel quick
+  --gemini-key "AIza..."
 ```
 
-On Linux the installer enables the quick tunnel and the Mini App by default. The local panel still opens without a password; the Mini App authenticates through Telegram.
+Other modes: `--tunnel quick` (Cloudflare quick tunnel), `--tunnel named ...` (own Cloudflare tunnel), `--tunnel none` (local panel only, no Mini App). The local panel opens without a password; the Mini App authenticates through Telegram.
 
 ### Service management
 

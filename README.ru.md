@@ -33,17 +33,25 @@
 mkdir -p twitch-miner
 tar -xzf TCPM-v3-linux-x64.tar.gz -C twitch-miner
 cd twitch-miner
-sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 123456789
+sudo bash ./install.sh --bot-token "123456:ABC..." --chat-id 123456789
 ```
+
+По умолчанию установщик поднимает панель по прямому HTTPS на порту 8443 с сертификатом Let's Encrypt:
+
+- если `--domain` не указан, определяется публичный IPv4 сервера и берётся `<ip-с-дефисами>.sslip.io`;
+- порт 80 должен быть свободен для первичной проверки HTTP-01;
+- с `--domain your.domain` домен должен уже указывать на IP сервера;
+- `--email you@example.com` необязателен, `--https-port` меняет порт 8443;
+- `certbot.timer` продлевает сертификат, deploy-хук копирует его в `certs/` и перезапускает `twitch-miner`;
+- локальная панель остаётся на `http://127.0.0.1:3000`; в `.env` прописываются `USE_HTTPS=true`, `HTTPS_PORT=8443`, `HTTPS_HOST=0.0.0.0`, `PANEL_LOCAL_ONLY=false` и `MINIAPP_URL=https://<домен>:8443`.
 
 Что делает установщик:
 
 1. копирует бинарник, `dist/`, документацию и скрипты в `/opt/twitch-miner`;
 2. создаёт `.env` из `.env.example` (существующий `.env` не перезаписывается);
-3. ставит `cloudflared`, если его нет;
+3. ставит `certbot`, если его нет, выпускает сертификат и настраивает хук продления;
 4. регистрирует и включает `twitch-miner.service` в systemd;
-5. для `--tunnel quick` дополнительно регистрирует `twitch-miner-tunnel.service`;
-6. запускает всё и печатает статус.
+5. запускает всё и печатает статус и URL Mini App.
 
 Полезные параметры:
 
@@ -51,14 +59,16 @@ sudo bash ./install.sh --tunnel quick --bot-token "123456:ABC..." --chat-id 1234
 sudo bash ./install.sh \
   --dir /opt/twitch-miner \
   --port 3000 \
+  --https-port 8443 \
+  --domain miner.example.com \
+  --email you@example.com \
   --bot-token "..." \
   --chat-id 123456789 \
   --allowed-ids "123456789" \
-  --gemini-key "AIza..." \
-  --tunnel quick
+  --gemini-key "AIza..."
 ```
 
-На Linux установщик по умолчанию поднимает quick tunnel и включает Mini App. Локальная панель при этом открывается без пароля; Mini App авторизуется через Telegram.
+Другие режимы: `--tunnel quick` (Cloudflare quick tunnel), `--tunnel named ...` (свой туннель Cloudflare), `--tunnel none` (только локальная панель, без Mini App). Локальная панель открывается без пароля; Mini App авторизуется через Telegram.
 
 ### Управление сервисом
 

@@ -7,6 +7,12 @@
 - **MINOR** — новые функции.
 - **PATCH** — исправления и мелкие правки.
 
+## 1.6.65 — 2026-12-28
+
+### Linux installer
+- `install.sh` по умолчанию (`--tunnel https`) сам поднимает прямой HTTPS для панели и Mini App на порту 8443: определяет публичный IP (или берёт `--domain`), ставит `certbot`, выпускает сертификат Let's Encrypt, копирует его в `certs/`, настраивает хук автопродления и прописывает `USE_HTTPS`, `HTTPS_PORT`, `HTTPS_HOST`, `PANEL_LOCAL_ONLY=false`, `MINIAPP_URL`.
+- Добавлены параметры `--https-port` и `--email`; режимы `--tunnel quick`, `--tunnel named`, `--tunnel none` сохранены.
+
 ## 1.6.64 — 2026-12-27
 
 ### ИИ и уведомления
