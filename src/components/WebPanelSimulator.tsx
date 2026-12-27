@@ -118,6 +118,8 @@ interface AiBettingConfig {
   fallbackStrategy: "SMART" | "HIGH_ODDS" | "LOW_ODDS" | "PERCENTAGE";
   includeChatHistory: boolean;
   includeStreamerWinrate: boolean;
+  /** Дополнительные инструкции пользователя к системному промту ИИ. */
+  customPrompt?: string;
   maxResponseTimeMs: number;
 }
 
@@ -475,6 +477,14 @@ export const TELEGRAM_EVENTS_LIST = [
     category: "🎁 Бонусы и Дропы",
     description: "Периодические начисления очков за каждые 15 минут эфира",
     badgeColor: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+  },
+  {
+    id: "WATCH_PROBLEM",
+    code: "Events.WATCH_PROBLEM",
+    name: "Проблема с watch-запросами (WATCH_PROBLEM)",
+    category: "📡 Стримы и эфир",
+    description: "15 минут нет успешных запросов просмотра при живых слотах",
+    badgeColor: "bg-rose-500/20 text-rose-300 border-rose-500/30",
   },
   {
     id: "CHAT_MENTION",
@@ -5874,6 +5884,24 @@ export const WebPanelSimulator: React.FC = () => {
                               </span>
                             </div>
                           </label>
+                        </div>
+
+                        {/* Custom AI prompt (дополнение к системному промту) */}
+                        <div className="space-y-1.5 bg-slate-900 p-3 rounded-lg border border-slate-800">
+                          <label className="text-slate-200 font-bold block text-xs">
+                            📝 Свой промт для ИИ (дополнительные инструкции)
+                          </label>
+                          <textarea
+                            rows={3}
+                            maxLength={4000}
+                            value={selectedAccount.betSettings.aiSettings.customPrompt ?? ""}
+                            onChange={(e) => handleUpdateAiSettings("customPrompt", e.target.value)}
+                            placeholder="Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25..."
+                            className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-sky-200 font-mono text-xs focus:border-purple-500 focus:outline-none resize-y"
+                          />
+                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                            Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.
+                          </p>
                         </div>
 
                         {/* BLOCK 5: INTERACTIVE LIVE AI TEST & CONNECTION DIAGNOSTICS */}

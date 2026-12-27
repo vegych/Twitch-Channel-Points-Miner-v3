@@ -79,8 +79,11 @@ const PLAN_CAMPAIGN_DROP_ID = '__campaign__';
 
 /** Не больше 20 новых каналов за проход: дропсы не должны давать всплеск запросов. */
 const MAX_CHANNEL_LOOKUPS_PER_REFRESH = 20;
-/** Прогресс меняется минутами, поэтому кеш короткий — иначе каналы «отстают». */
-const CHANNEL_CACHE_TTL_MS = 15 * 60 * 1000;
+/**
+ * Прогресс меняется минутами, поэтому кеш короткий — иначе каналы «отстают»,
+ * а проверка застоя (10 мин) ложно ставит кампании на паузу из-за старого кеша.
+ */
+const CHANNEL_CACHE_TTL_MS = 4 * 60 * 1000;
 
 export class DropsTracker {
   private lastPercent = new Map<string, number>();
@@ -91,10 +94,17 @@ export class DropsTracker {
   >();
   private lastResult: DropProgress[] = [];
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Плановая перепроверка inventory, если дроп уже добит, а claim-ID/событие ещё не пришли. */
+  private claimRecheckAt = 0;
+  private claimRecheckUntil = 0;
+  /** Последняя ошибка inventory (для диагностики). */
+  private lastInventoryError: string | null = null;
   /** Уже отправленные предупреждения о скором конце кампании: campaignId → endAt. */
   private endingNotified = new Map<string, string>();
   /** Отключённые вручную дропы: ключи campaignId:dropId. */
   private disabledDrops = new Set<string>();
+  /** Временно приостановленные кампании (застой прогресса): campaignId → until ms. */
+  private pausedCampaigns = new Map<string, number>();
   /** Последние известные названия/прогресс дропов — чтобы отключённые дропы не теряли имя, когда кампания ушла из inventory. */
   private dropMeta = new Map<
     string,
@@ -131,6 +141,7 @@ export class DropsTracker {
         percents?: Record<string, number>;
         ending?: Record<string, string>;
         disabled?: string[];
+        paused?: Record<string, number>;
         meta?: Record<
           string,
           {
@@ -158,6 +169,10 @@ export class DropsTracker {
       }
       for (const key of Array.isArray(raw.disabled) ? raw.disabled : []) {
         if (typeof key === 'string' && key) this.disabledDrops.add(key);
+      }
+      for (const [key, value] of Object.entries(raw.paused ?? {})) {
+        const until = Number(value);
+        if (key && Number.isFinite(until) && until > Date.now()) this.pausedCampaigns.set(key, until);
       }
       for (const [key, value] of Object.entries(raw.meta ?? {})) {
         if (!key || !value || typeof value !== 'object') continue;
@@ -198,6 +213,9 @@ export class DropsTracker {
         percents: Object.fromEntries(this.lastPercent),
         ending: Object.fromEntries(this.endingNotified),
         disabled: [...this.disabledDrops],
+        paused: Object.fromEntries(
+          [...this.pausedCampaigns.entries()].filter(([, until]) => until > Date.now()),
+        ),
         meta: Object.fromEntries(this.dropMeta),
       };
       await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
@@ -272,6 +290,14 @@ export class DropsTracker {
 
   isDropDisabled(campaignId: string, dropId: string): boolean {
     return this.disabledDrops.has(this.dropKey(campaignId, dropId));
+  }
+
+  /** Временно убрать кампанию из watch-plan (например, прогресс не меняется). */
+  pauseCampaign(campaignId: string, minutes: number): void {
+    if (!campaignId) return;
+    const until = Date.now() + Math.max(1, minutes) * 60_000;
+    this.pausedCampaigns.set(campaignId, until);
+    this.scheduleSave();
   }
 
   /** Список отключённых вручную дропов (для кнопки «Возобновить» в панели). */
@@ -397,6 +423,8 @@ export class DropsTracker {
         if (!campaign.watchable || campaign.remainingMinutes <= 0) continue;
         // Кампания отключена целиком (в т.ч. если её ещё нет в inventory).
         if (this.disabledDrops.has(this.dropKey(campaign.campaignId, PLAN_CAMPAIGN_DROP_ID))) continue;
+        // Кампания на паузе после застоя прогресса.
+        if ((this.pausedCampaigns.get(campaign.campaignId) ?? 0) > Date.now()) continue;
         if (this.campaignWatchable.get(campaign.campaignId) === false) continue;
         // Кампания закончилась или ещё не началась — слот ей не отдаём.
         const now = Date.now();
@@ -467,12 +495,17 @@ export class DropsTracker {
       if (lookups >= MAX_CHANNEL_LOOKUPS_PER_REFRESH) break;
 
       lookups += 1;
-      const campaigns = await gql.fetchChannelCampaigns(channel.channelId).catch(() => []);
-      this.channelCampaigns.set(channel.channelId, {
-        login: channel.login,
-        campaigns,
-        at: Date.now(),
-      });
+      try {
+        const campaigns = await gql.fetchChannelCampaigns(channel.channelId);
+        this.channelCampaigns.set(channel.channelId, {
+          login: channel.login,
+          campaigns,
+          at: Date.now(),
+        });
+      } catch {
+        // Временный сбой Twitch: оставляем прошлый кеш канала, чтобы не терять
+        // закреплённые каналы и watch-plan. Повторим на следующем проходе.
+      }
     }
 
     // campaignId → логины каналов, чтобы панель знала, к какой строке отнести прогресс.
@@ -485,8 +518,16 @@ export class DropsTracker {
       }
     }
 
-    // 2. Прогресс кампаний из инвентаря.
-    const campaigns = await gql.fetchInventory().catch(() => [] as any[]);
+    // 2. Прогресс кампаний из инвентаря. При сбое Twitch сохраняем последний
+    // удачный срез и кеш каналов вместо того, чтобы очищать дропы и план.
+    let campaigns: any[];
+    try {
+      campaigns = await gql.fetchInventory();
+      this.lastInventoryError = null;
+    } catch (err) {
+      this.lastInventoryError = (err as Error).message;
+      return this.lastResult;
+    }
     const result: DropProgress[] = [];
 
     for (const campaign of campaigns) {
@@ -657,9 +698,30 @@ export class DropsTracker {
       result.push(drop);
     }
 
-    if (result.length) {
-      for (const drop of result) this.rememberMeta(drop);
-      this.lastResult = result;
+    // Если дроп уже добит (минуты набраны), но Twitch ещё не отдал claim-ID
+    // или событие claim потерялось — перепроверим inventory через минуту,
+    // не чаще раза в минуту и не дольше 15 минут подряд.
+    const completedAwaitingClaim = result.some(
+      (drop) =>
+        !drop.isClaimed &&
+        !drop.disabled &&
+        drop.requiredMinutes > 0 &&
+        drop.watchedMinutes >= drop.requiredMinutes &&
+        !this.isClaimSettled(drop.dropInstanceId),
+    );
+    if (completedAwaitingClaim) {
+      const now = Date.now();
+      if (this.claimRecheckUntil <= now) this.claimRecheckUntil = now + 15 * 60_000;
+      this.claimRecheckAt = now + 60_000;
+    } else {
+      this.claimRecheckAt = 0;
+      this.claimRecheckUntil = 0;
+    }
+
+    const hadDrops = this.lastResult.length > 0;
+    for (const drop of result) this.rememberMeta(drop);
+    this.lastResult = result;
+    if (result.length > 0 || hadDrops) {
       emitEvent({
         type: 'drops',
         accountId: this.options.accountId,
@@ -669,6 +731,16 @@ export class DropsTracker {
     }
 
     return result;
+  }
+
+  /** Пора ли внепланово перечитать inventory из-за добитого, но не полученного дропа. */
+  needsClaimRecheck(): boolean {
+    const now = Date.now();
+    return this.claimRecheckAt > 0 && now >= this.claimRecheckAt && now < this.claimRecheckUntil;
+  }
+
+  lastInventoryFailure(): string | null {
+    return this.lastInventoryError;
   }
 
   private lang(): Language {

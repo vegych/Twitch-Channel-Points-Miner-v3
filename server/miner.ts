@@ -85,12 +85,25 @@ export class AccountRuntime {
   private watching = false;
   private pointsByLogin = new Map<string, number>();
   private watchErrors = new Map<string, { at: number; reason: string }>();
+  /** Диагностика проблем с watch-запросами (алерт после 15 минут без успеха). */
+  private watchProblemSince = 0;
+  private watchProblemAlertedAt = 0;
   /**
    * Watch streak: бонус дают за первые минуты после выхода в эфир.
    * TCPM ставит watch_streak_missing=True при старте стрима и снимает по WATCH_STREAK.
    */
   private streakPending = new Map<string, { since: number; watchedMs: number }>();
+  /** Когда последний раз сверяли счётчик стрика с Twitch (login → timestamp). */
+  private streakCountSyncedAt = new Map<string, number>();
+  private streakCountSyncing = false;
   private joinedRaids = new Set<string>();
+  /** Время последнего рейда канала: после рейда Twitch может прислать кратковременный stream-up. */
+  private recentRaidAt = new Map<string, number>();
+  /** Отложенное сообщение «Вступил в рейд»: печатаем после начисления +250 RAID. */
+  private pendingRaidLogs = new Map<
+    string,
+    { from: string; to: string; raidId: string; timer: NodeJS.Timeout }
+  >();
   /** Когда последний раз писали «is Online!» — чтобы не спамить при рестартах стрима. */
   private onlineLoggedAt = new Map<string, number>();
   /** Пауза между попытками claim по одному каналу. */
@@ -321,6 +334,8 @@ export class AccountRuntime {
     if (debug) log('info', `[watch] цели: ${targets.map((target) => target.login).join(', ')}`);
 
     this.watching = true;
+    let okAny = false;
+    let lastFailure = '';
     try {
       for (const target of targets) {
         const result = await this.watchService.watch(target).catch((err: any) => ({
@@ -330,9 +345,11 @@ export class AccountRuntime {
         }));
 
         if (!result.ok) {
+          lastFailure = `${target.login}: ${result.reason ?? 'неизвестно'}`;
           this.reportWatchError(target.login, result.reason ?? 'неизвестно');
           if (debug) log('info', `[watch] ${target.login}: отказ — ${result.reason ?? '?'}`);
         } else {
+          okAny = true;
           if (result.warning) this.reportWatchError(target.login, result.warning);
           else this.watchErrors.delete(target.login);
           this.trackStreakWatch(target.channelId);
@@ -341,7 +358,31 @@ export class AccountRuntime {
       }
     } finally {
       this.watching = false;
+      this.trackWatchOutcome(okAny, lastFailure);
     }
+  }
+
+  /** Если 15 минут подряд ни один watch-запрос не проходит — одно предупреждение в лог/Telegram. */
+  private trackWatchOutcome(ok: boolean, failure: string): void {
+    const now = Date.now();
+    if (ok) {
+      this.watchProblemSince = 0;
+      this.watchProblemAlertedAt = 0;
+      return;
+    }
+    if (!this.watchProblemSince) this.watchProblemSince = now;
+    if (now - this.watchProblemSince < 15 * 60_000) return;
+    if (now - this.watchProblemAlertedAt < 30 * 60_000) return;
+    this.watchProblemAlertedAt = now;
+    log(
+      'warn',
+      `⚠️ Проблема с просмотром: 15 мин нет успешных watch-запросов (${failure || 'неизвестная ошибка'})`,
+      {
+        category: 'SYSTEM',
+        accountId: this.account.id,
+        watchProblem: true,
+      },
+    );
   }
 
   private pickWatchTargets(): WatchTarget[] {
@@ -475,7 +516,7 @@ export class AccountRuntime {
     }
 
     const now = Date.now();
-    const stallMs = 10 * 60_000;
+    const stallMs = 30 * 60_000;
     let switched = false;
 
     for (const campaignId of activeCampaigns) {
@@ -570,11 +611,13 @@ export class AccountRuntime {
         switched = true;
       } else if (!state.logged) {
         state.logged = true;
-        log('warn', `⚠️ Дроп-прогресс «${name}» не меняется 10 мин — альтернативного канала в эфире нет`, {
+        log('warn', `⚠️ Дроп-прогресс «${name}» не меняется ${Math.round(stallMs / 60_000)} мин — альтернативного канала в эфире нет, ставлю кампанию на паузу 30 мин`, {
           category: 'DROP',
           accountId: this.account.id,
           streamer: name,
         });
+        this.drops.pauseCampaign(campaignId, 30);
+        this.targetsUntil = 0;
       }
     }
 
@@ -718,6 +761,23 @@ export class AccountRuntime {
     return Boolean(channel?.streamId && entry?.streamId === channel.streamId && entry.awarded);
   }
 
+  /** WATCH_STREAK уже получен в этот же календарный день (защита от повторной охоты). */
+  private isStreakProtectedSameDay(
+    login: string,
+    startedAt: string | null,
+    snapshot?: Record<string, { lastAwardedAt?: number }>,
+  ): boolean {
+    const key = login.toLowerCase();
+    const ref = startedAt ?? new Date();
+    const lastAt = this.deps.points.streaks(this.account.id)[key]?.lastAt;
+    if (lastAt && this.deps.points.sameDay(lastAt, ref)) return true;
+    const stored = (snapshot ?? this.deps.streaks.snapshot(this.account.id))[key];
+    if (stored?.lastAwardedAt && stored.lastAwardedAt > 0) {
+      return this.deps.points.sameDay(new Date(stored.lastAwardedAt).toISOString(), ref);
+    }
+    return false;
+  }
+
   /**
    * Считаем «досмотр» вышедшего в эфир канала. Канал остаётся в очереди
    * стриков до получения WATCH_STREAK или конца стрима: по времени очередь
@@ -844,11 +904,19 @@ export class AccountRuntime {
     // Стрик привязан к стриму (streamId + времени начала), а не к календарному дню:
     // WATCH_STREAK, полученный за текущий стрим, переживает и полночь, и рестарт.
     const streakEvents = this.deps.points.streaks(this.account.id);
+    const streakSnapshot = this.deps.streaks.snapshot(this.account.id);
     // null — нет данных о старте стрима, доверяем сохранённому флагу.
-    const awardedDuringStream = (login: string, startedAt: string | null): boolean | null => {
-      if (!startedAt) return null;
+    const awardedDuringStream = (
+      login: string,
+      startedAt: string | null,
+      streamId?: string | null,
+    ): boolean | null => {
+      const stored = streakSnapshot[login.toLowerCase()];
+      // Сохранённый awarded переживает потерю события в points.json при ребуте.
+      if (streamId && stored?.streamId === streamId && stored.awarded) return true;
+      if (!startedAt) return stored?.awarded ?? null;
       const startMs = Date.parse(startedAt);
-      if (!Number.isFinite(startMs)) return null;
+      if (!Number.isFinite(startMs)) return stored?.awarded ?? null;
       const lastAt = streakEvents[login.toLowerCase()]?.lastAt;
       if (!lastAt) return false;
       const lastMs = Date.parse(lastAt);
@@ -856,12 +924,10 @@ export class AccountRuntime {
       return lastMs >= startMs;
     };
     // Если WATCH_STREAK уже был получен в этот же календарный день —
-    // перезапуск стрима в течение дня не сбрасывает стрик.
-    const protectedSameDay = (login: string, startedAt: string | null): boolean => {
-      const lastAt = streakEvents[login.toLowerCase()]?.lastAt;
-      if (!lastAt) return false;
-      return this.deps.points.sameDay(lastAt, startedAt ?? new Date());
-    };
+    // перезапуск стрима в течение дня не сбрасывает стрик и не отправляет
+    // канал на повторную охоту за бонусом.
+    const protectedSameDay = (login: string, startedAt: string | null): boolean =>
+      this.isStreakProtectedSameDay(login, startedAt, streakSnapshot);
 
     // Снимаем устаревшую очередь стриков, если канал ушёл в оффлайн
     // или начал новый стрим (чтобы не тащить в новый эфир старый прогресс).
@@ -882,7 +948,7 @@ export class AccountRuntime {
           this.account.id,
           prev.login,
           prev.streamId,
-          awardedDuringStream(prev.login, prev.startedAt),
+          awardedDuringStream(prev.login, prev.startedAt, prev.streamId),
           protectedSameDay(prev.login, prev.startedAt),
         );
         this.deps.points.endStream(this.account.id, prev.login, prev.streamId, prev.startedAt);
@@ -907,13 +973,29 @@ export class AccountRuntime {
     for (const channel of nextLive.values()) {
       if (!channel.streamId) continue;
       const prev = previous.get(channel.channelId);
-      const awardedThisStream = awardedDuringStream(channel.login, channel.startedAt ?? null);
+      const awardedThisStream = awardedDuringStream(
+        channel.login,
+        channel.startedAt ?? null,
+        channel.streamId,
+      );
+      const sameDayProtected = protectedSameDay(channel.login, channel.startedAt ?? null);
+      const storedState = streakSnapshot[channel.login.toLowerCase()];
+      const restartSameDay = Boolean(
+        storedState &&
+          storedState.updatedAt > 0 &&
+          !storedState.awarded &&
+          this.deps.points.sameDay(
+            new Date(storedState.updatedAt).toISOString(),
+            channel.startedAt ?? new Date(),
+          ),
+      );
       const res = this.deps.streaks.onStreamStart(
         this.account.id,
         channel.login,
         channel.streamId,
         awardedThisStream,
-        protectedSameDay(channel.login, channel.startedAt ?? null),
+        sameDayProtected,
+        restartSameDay,
       );
       this.deps.points.setStream(
         this.account.id,
@@ -939,6 +1021,7 @@ export class AccountRuntime {
       if (
         prev?.streamId !== channel.streamId &&
         awardedThisStream !== true &&
+        !sameDayProtected &&
         this.settingsFor(channel.login).watchStreak !== false &&
         !this.streakPending.has(channel.channelId)
       ) {
@@ -961,13 +1044,54 @@ export class AccountRuntime {
     this.chat.syncChannels(this.prioritize(chatLogins, channels));
 
     await this.refreshDrops();
+    void this.refreshStreakCounts().catch(() => undefined);
+  }
+
+  /** Сверка счётчиков стриков с Twitch (RewardList), не чаще раза в 30 минут на канал. */
+  private async refreshStreakCounts(): Promise<void> {
+    if (this.stopped || this.streakCountSyncing) return;
+    this.streakCountSyncing = true;
+    try {
+      const now = Date.now();
+      for (const channel of this.tracked.values()) {
+        if (this.stopped) break;
+        if (!channel.channelId) continue;
+        const key = channel.login.toLowerCase();
+        if (now - (this.streakCountSyncedAt.get(key) ?? 0) < 30 * 60_000) continue;
+        try {
+          const ws = await this.gql.fetchWatchStreak(channel.channelId);
+          if (ws?.known) {
+            this.streakCountSyncedAt.set(key, Date.now());
+            const res = this.deps.streaks.syncCount(this.account.id, channel.login, ws.count);
+            if (res.changed) {
+              emitEvent({
+                type: 'streak',
+                accountId: this.account.id,
+                channelLogin: channel.login,
+                count: res.count,
+                awarded: res.awarded,
+              });
+            }
+          } else {
+            // Twitch не дал milestone — попробуем позже, но не долбим каждую минуту.
+            this.streakCountSyncedAt.set(key, Date.now() - 25 * 60_000);
+          }
+        } catch {
+          this.streakCountSyncedAt.set(key, Date.now() - 25 * 60_000);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    } finally {
+      this.streakCountSyncing = false;
+    }
   }
 
   async refreshDrops(): Promise<void> {
     if (this.stopped || !this.claimDropsEnabled()) return;
 
     const intervalMs = Math.max(60, Number(this.config.minerSettings?.dropsRefreshSeconds ?? 300)) * 1000;
-    if (Date.now() - this.lastDropsAt < intervalMs) return;
+    const effectiveInterval = this.drops.needsClaimRecheck() ? 55_000 : intervalMs;
+    if (Date.now() - this.lastDropsAt < effectiveInterval) return;
     this.lastDropsAt = Date.now();
 
     const live = [...this.tracked.entries()]
@@ -1023,7 +1147,13 @@ export class AccountRuntime {
     if (isLive) {
       // Канал только что вышел в эфир → ставим в очередь на стрик,
       // но только если за этот стрим бонус ещё не получен.
-      if (previous !== true && !this.isStreakAwarded(login) && !this.streakPending.has(channelId)) {
+      const startedAt = this.tracked.get(channelId)?.startedAt ?? null;
+      if (
+        previous !== true &&
+        !this.isStreakAwarded(login) &&
+        !this.isStreakProtectedSameDay(login, startedAt) &&
+        !this.streakPending.has(channelId)
+      ) {
         this.streakPending.set(channelId, { since: now, watchedMs: 0 });
         this.targetsUntil = 0;
       }
@@ -1031,7 +1161,10 @@ export class AccountRuntime {
       const points = await this.pointsFor(login);
 
       // Стрим может мигать (рестарт/реклама) — не пишем «online» чаще раза в 15 минут.
-      if (now - lastLogged > 15 * 60_000) {
+      // Сразу после рейда Twitch иногда шлёт кратковременный stream-up — его
+      // не показываем как полноценный выход в эфир.
+      const afterRaid = now - (this.recentRaidAt.get(channelId) ?? 0) < 90_000;
+      if (now - lastLogged > 15 * 60_000 && !afterRaid) {
         this.onlineLoggedAt.set(channelId, now);
         log('success', `🥳 ${streamerWithPoints(login, points)} is Online!`, {
           category: 'SYSTEM',
@@ -1175,6 +1308,7 @@ export class AccountRuntime {
   }): Promise<void> {
     if (!raid.raidId || this.joinedRaids.has(raid.raidId)) return;
     this.joinedRaids.add(raid.raidId);
+    this.recentRaidAt.set(raid.channelId, Date.now());
 
     const source = this.tracked.get(raid.channelId);
     const sourceLogin = source?.login ?? raid.channelId;
@@ -1182,10 +1316,23 @@ export class AccountRuntime {
 
     try {
       await this.gql.joinRaid(raid.raidId);
-      log('success', t(this.lang, 'log.raidJoin', { from: sourceLogin, to: raid.targetLogin }), {
-        category: 'SYSTEM',
-        accountId: this.account.id,
-        streamer: raid.targetLogin,
+      // Не пишем «Вступил в рейд» сразу: Twitch сначала присылает начисление
+      // +250 (Reason: RAID). Покажем сообщение о рейде сразу после него,
+      // чтобы в логе/Telegram шли парой: поинты → вступил в рейд.
+      const previous = this.pendingRaidLogs.get(raid.channelId);
+      if (previous) clearTimeout(previous.timer);
+      const timer = setTimeout(() => {
+        const still = this.pendingRaidLogs.get(raid.channelId);
+        if (!still) return;
+        this.pendingRaidLogs.delete(raid.channelId);
+        this.logRaidJoined(still.from, still.to);
+      }, 120_000);
+      timer.unref?.();
+      this.pendingRaidLogs.set(raid.channelId, {
+        from: sourceLogin,
+        to: raid.targetLogin,
+        raidId: raid.raidId,
+        timer,
       });
     } catch (err) {
       log('info', t(this.lang, 'log.raidFail', { from: sourceLogin, to: raid.targetLogin, reason: (err as Error).message }), {
@@ -1193,6 +1340,23 @@ export class AccountRuntime {
         accountId: this.account.id,
       });
     }
+  }
+
+  private logRaidJoined(from: string, to: string): void {
+    log('success', t(this.lang, 'log.raidJoin', { from, to }), {
+      category: 'SYSTEM',
+      accountId: this.account.id,
+      streamer: to,
+    });
+  }
+
+  /** После строки о начислении RAID сразу печатаем отложенное «Вступил в рейд». */
+  private flushRaidJoined(channelId: string): void {
+    const pending = this.pendingRaidLogs.get(channelId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingRaidLogs.delete(channelId);
+    this.logRaidJoined(pending.from, pending.to);
   }
 
   /**
@@ -1234,6 +1398,8 @@ export class AccountRuntime {
         });
       }
       this.streakPending.delete(earned.channelId);
+      // После бонуса перечитаем счётчик с Twitch (чуть позже, когда Twitch обновит значение).
+      this.streakCountSyncedAt.delete(login.toLowerCase());
       // Освободился слот — сразу пересобираем цели под следующие стрики/дропы.
       this.targetsUntil = 0;
     }
@@ -1275,6 +1441,8 @@ export class AccountRuntime {
         reason,
       });
     }
+
+    if (reason === 'RAID') this.flushRaidJoined(earned.channelId);
 
     emitEvent({
       type: 'points',
@@ -1622,6 +1790,11 @@ export class AccountRuntime {
       const finalAdvice = pass2 ?? pass1;
 
       if (finalAdvice) {
+        // Модель иногда заканчивает reason точкой/двоеточием — убираем хвостовые
+        // точки, чтобы в логе не получалось «..» или «...».
+        const aiReason = String(finalAdvice.reason ?? '')
+          .replace(/[\s.…]+$/u, '')
+          .trim();
         if (
           finalAdvice.decision === 'BET' &&
           finalAdvice.outcomeId &&
@@ -1629,26 +1802,26 @@ export class AccountRuntime {
         ) {
           decision = {
             outcomeId: finalAdvice.outcomeId,
-            reason: `ИИ ${finalAdvice.confidence}%: ${finalAdvice.reason}`,
+            reason: `ИИ ${finalAdvice.confidence}%: ${aiReason}`,
             confidence: finalAdvice.confidence,
             probability: finalAdvice.probability,
             model: finalAdvice.model,
           };
-          log('info', `🤖 ИИ уверен (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Ставим по ИИ.`, {
+          log('info', `🤖 ИИ уверен (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${aiReason}. Ставим по ИИ.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
           });
         } else if (finalAdvice.confidence >= threshold) {
           // ИИ уверенно отказался ставить (SKIP) — это отличается от низкой уверенности.
-          log('info', `🤖 ИИ не ставит (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Дальше решает стратегия.`, {
+          log('info', `🤖 ИИ не ставит (${finalAdvice.confidence}% ≥ ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${aiReason}. Дальше решает стратегия.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
           });
         } else {
           // ИИ не уверен — не пропускаем предикшн, а отдаём выбор обычной стратегии.
-          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${finalAdvice.reason}. Дальше решает стратегия.`, {
+          log('info', `🤖 ИИ не уверен (${finalAdvice.confidence}% < ${threshold}%) · ${withGame(channelLogin, game)} · «${event.title}» — ${aiReason}. Дальше решает стратегия.`, {
             category: 'BET',
             accountId: this.account.id,
             channelLogin,
@@ -1678,7 +1851,20 @@ export class AccountRuntime {
       }
     }
 
-    // Перед финальным решением перечитываем пулы: за время анализа ИИ
+    // Дожидаемся выбранного момента ставки и только потом считаем стратегию
+    // и проверяем фильтры: к этому времени в event-updated уже приходят
+    // реальные users/points, даже если ИИ был пропущен и не ждал сам.
+    const stillActive = await this.waitForActiveEvent(event.id, betAt - 800);
+    if (!stillActive || Date.now() > deadline - 800 || this.closedEvents.has(event.id)) {
+      log('info', t(this.lang, 'log.betWindowClosed', { channel: chLabel }), {
+        category: 'BET',
+        accountId: this.account.id,
+        channelLogin,
+      });
+      return;
+    }
+
+    // Перед финальным решением перечитываем пулы: за время ожидания/анализа ИИ
     // в event-updated пришли актуальные users/points/odds.
     event = this.predictions.get(event.id) ?? event;
     const outcomes = event.outcomes.map((outcome) => ({
@@ -1741,19 +1927,6 @@ export class AccountRuntime {
 
     if (amount < MIN_TWITCH_BET) {
       log('info', t(this.lang, 'log.betBelowMin', { amount, channel: chLabel }), {
-        category: 'BET',
-        accountId: this.account.id,
-        channelLogin,
-        betEvent: 'BET_FAILED',
-      });
-      return;
-    }
-
-    // Ждём выбранный момент, но просыпаемся, если Twitch уже закрыл
-    // предикшн (стример вправе закрыть его раньше конца окна).
-    const stillActive = await this.waitForActiveEvent(event.id, betAt - 800);
-    if (!stillActive || Date.now() > deadline - 800 || this.closedEvents.has(event.id)) {
-      log('info', t(this.lang, 'log.betWindowClosed', { channel: chLabel }), {
         category: 'BET',
         accountId: this.account.id,
         channelLogin,
@@ -1891,7 +2064,11 @@ export class AccountRuntime {
           : null,
       },
       cacheKey,
-      { timeoutMs, proxyChain: this.proxyChain('ai') },
+      {
+        timeoutMs,
+        proxyChain: this.proxyChain('ai'),
+        systemPrompt: String(aiSettings.customPrompt ?? ''),
+      },
     );
   }
 }

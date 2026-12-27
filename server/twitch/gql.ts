@@ -231,6 +231,35 @@ export class TwitchGql {
     return out;
   }
 
+  /**
+   * Длина watch-streak по данным Twitch (RewardList → watchStreakMilestone).
+   * known=false, если Twitch не вернул milestone (стрика у канала нет).
+   */
+  async fetchWatchStreak(
+    channelId: string,
+  ): Promise<{ known: boolean; count: number } | null> {
+    const [envelope] = await this.post<any>({
+      operationName: 'RewardList',
+      variables: { channelID: channelId, shouldIncludeAllSuspendedStreaks: false },
+      extensions: persisted(PQ.rewardList),
+    });
+    if (envelope?.errors?.length) {
+      throw new GqlError(`RewardList: ${envelope.errors.map((e) => e.message).join('; ')}`);
+    }
+    const self = envelope?.data?.channel?.self;
+    if (!self) return null;
+    const outer = self.watchStreakMilestone;
+    if (!outer) return { known: false, count: 0 };
+    const inner = outer.watchStreakMilestone;
+    const state = String(inner?.state ?? outer?.state ?? '').toUpperCase();
+    if (state === 'NONE') return { known: true, count: 0 };
+    const value = inner?.value;
+    if (value === undefined || value === null) return { known: false, count: 0 };
+    const count = Number(String(value).trim());
+    if (!Number.isFinite(count)) return { known: false, count: 0 };
+    return { known: true, count: Math.max(0, Math.round(count)) };
+  }
+
   /** Баланс баллов канала через persisted query ChannelPointsContext. */
   async fetchChannelPoints(login: string): Promise<ChannelPointsSnapshot | null> {
     let envelope = await this.queryChannelPoints(login, PQ_CHANNEL_POINTS);
@@ -344,7 +373,14 @@ export class TwitchGql {
       variables: { fetchRewardCampaigns: true },
       extensions: persisted(PQ.inventory),
     });
-    return envelope?.data?.currentUser?.inventory?.dropCampaignsInProgress ?? [];
+    if (envelope?.errors?.length) {
+      throw new GqlError(`Inventory: ${envelope.errors.map((e) => e.message).join('; ')}`);
+    }
+    const inventory = envelope?.data?.currentUser?.inventory;
+    if (!inventory || !Array.isArray(inventory.dropCampaignsInProgress)) {
+      throw new GqlError('Inventory: Twitch не вернул список кампаний');
+    }
+    return inventory.dropCampaignsInProgress;
   }
 
   /** Забрать конкретный дроп по dropInstanceID. */
@@ -418,17 +454,21 @@ export class TwitchGql {
       return envelope;
     };
 
-    let envelope = await request(PQ.dropChannelProgress).catch(() => undefined);
+    let envelope = await request(PQ.dropChannelProgress);
 
     if (envelope?.errors?.length) {
       const message = envelope.errors.map((error) => error.message).join('; ');
       if (/PersistedQueryNotFound|not found/i.test(message)) {
-        envelope = await request(PQ.dropChannelProgressLegacy).catch(() => undefined);
+        envelope = await request(PQ.dropChannelProgressLegacy);
+      } else {
+        throw new GqlError(`DropChannelCampaignsProgress: ${message}`);
       }
     }
 
     const campaigns = envelope?.data?.channelDropCampaignsProgress;
-    if (!Array.isArray(campaigns)) return [];
+    if (!Array.isArray(campaigns)) {
+      throw new GqlError('DropChannelCampaignsProgress: Twitch не вернул кампании канала');
+    }
 
     return campaigns
       .map((campaign: any): ChannelCampaignProgress => {

@@ -73,7 +73,17 @@ export class TelegramBot {
    * Вызывается из bus. Шлём только готовые строки логов (type === 'log'),
    * структурные события (points/bet/claim) не дублируем.
    */
-  async notify(event: { type?: string; message?: string }): Promise<void> {
+  private notifyChain: Promise<void> = Promise.resolve();
+
+  notify(event: { type?: string; message?: string }): Promise<void> {
+    // Строгая очередь: события из bus обрабатываются в том же порядке,
+    // в котором пришли (чтобы парные сообщения вроде «+250 RAID» и «Вступил
+    // в рейд» не могли поменяться местами из-за асинхронной проверки фильтра).
+    this.notifyChain = this.notifyChain.then(() => this.notifyNow(event)).catch(() => undefined);
+    return this.notifyChain;
+  }
+
+  private async notifyNow(event: { type?: string; message?: string }): Promise<void> {
     if (!this.options.chatId) return;
     if (event?.type !== 'log') return;
 

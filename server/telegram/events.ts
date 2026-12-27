@@ -13,6 +13,7 @@ export function classifyTelegramEvent(event: any): string | null {
   const level = String(event?.level ?? 'info').toLowerCase();
 
   if (event?.mention) return 'CHAT_MENTION';
+  if (event?.watchProblem) return 'WATCH_PROBLEM';
   // Обновления шлём всегда: это системное уведомление, а не спам аккаунта.
   if (event?.updateAvailable) return null;
   // Новые события ставок/дропов помечаются явно — надёжнее, чем разбор текста.
@@ -55,8 +56,7 @@ export function classifyTelegramEvent(event: any): string | null {
     if (
       message.includes('Ставка не прошла') ||
       message.includes('ниже минимума') ||
-      message.includes('поздно для ставки') ||
-      message.includes('окно закрылось')
+      message.includes('поздно для ставки')
     ) {
       return 'BET_FAILED';
     }

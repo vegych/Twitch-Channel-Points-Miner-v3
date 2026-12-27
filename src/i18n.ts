@@ -172,6 +172,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     ') — убраны из плана фарма': ') — removed from the farm plan',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'A drop can start progressing again if the script visits the streamer\'s or game\'s channel.',
     'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'We just remove them from the farm plan. If the bot visits the streamer\'s or game\'s channel, the drop keeps accumulating progress.',
+    '📝 Свой промт для ИИ (дополнительные инструкции)': '📝 Custom AI prompt (extra instructions)',
+    'Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25...': 'For example: consider the streamer’s recent game stats and skip outcomes with odds below 1.25...',
+    'Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.': 'This text is added to the base AI rules and JSON format requirements. Leave empty to use the default prompt.',
   },
   es: {
     '📊 Статистика поинтов (Дашборд)': '📊 Estadísticas de puntos (Panel)',
@@ -279,6 +282,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     ') — убраны из плана фарма': ') — fuera del plan de farmeo',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop puede volver a progresar si el script entra en el canal del streamer o del juego.',
     'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'Simplemente los quitamos del plan de farmeo. Si el bot entra en el canal del streamer o del juego, el drop sigue acumulando progreso.',
+    '📝 Свой промт для ИИ (дополнительные инструкции)': '📝 Prompt personalizado para la IA (instrucciones extra)',
+    'Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25...': 'Por ejemplo: ten en cuenta las estadísticas recientes del streamer y no apuestes en resultados con cuota inferior a 1.25...',
+    'Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.': 'El texto se añade a las reglas base de la IA y a los requisitos del formato JSON. Déjalo vacío para usar el prompt estándar.',
   },
   de: {
     '📊 Статистика поинтов (Дашборд)': '📊 Punkte-Statistik (Dashboard)',
@@ -386,6 +392,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     ') — убраны из плана фарма': ') — aus dem Farmplan entfernt',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Ein Drop kann wieder Fortschritt sammeln, wenn das Skript den Kanal des Streamers oder des Spiels besucht.',
     'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'Wir nehmen sie einfach aus dem Farmplan. Besucht der Bot den Kanal des Streamers oder des Spiels, sammelt der Drop weiter Fortschritt.',
+    '📝 Свой промт для ИИ (дополнительные инструкции)': '📝 Eigener KI-Prompt (zusätzliche Anweisungen)',
+    'Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25...': 'Zum Beispiel: berücksichtige die letzten Spielstatistiken des Streamers und überspringe Outcomes mit Quoten unter 1.25...',
+    'Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.': 'Der Text wird zu den Basisregeln der KI und den JSON-Formatvorgaben hinzugefügt. Leer lassen für den Standard-Prompt.',
   },
   zh: {
     '📊 Статистика поинтов (Дашборд)': '📊 积分统计（仪表盘）',
@@ -493,6 +502,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     ') — убраны из плана фарма': ') — 已从挂机计划中移除',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': '如果脚本进入主播或游戏频道，掉落的进度可能会重新开始累计。',
     'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': '我们只是把它们从挂机计划中移除。如果机器人进入主播或游戏频道，掉落会继续累计进度。',
+    '📝 Свой промт для ИИ (дополнительные инструкции)': '📝 自定义 AI 提示词（附加指令）',
+    'Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25...': '例如：考虑主播最近的游戏数据，跳过赔率低于 1.25 的结果...',
+    'Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.': '该文本会附加到 AI 基础规则和 JSON 格式要求中。留空则使用默认提示词。',
   },
   fr: {
     '📊 Статистика поинтов (Дашборд)': '📊 Statistiques de points (Tableau de bord)',
@@ -600,6 +612,9 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
     ') — убраны из плана фарма': ') — retirés du plan de farm',
     'Если скрипт зайдёт на канал стримера или игры, дроп может снова начать качаться.': 'Un drop peut recommencer à progresser si le script visite la chaîne du streamer ou du jeu.',
     'Мы просто убираем их из плана фарма. Если бот зайдёт на канал стримера или игры, дроп продолжит копиться.': 'On les retire simplement du plan de farm. Si le bot visite la chaîne du streamer ou du jeu, le drop continue à cumuler sa progression.',
+    '📝 Свой промт для ИИ (дополнительные инструкции)': '📝 Prompt IA personnalisé (instructions supplémentaires)',
+    'Например: учитывай статистику последних игр стримера и не ставь на исходы с коэффициентом ниже 1.25...': 'Par exemple : tiens compte des statistiques récentes du streamer et ignore les issues avec une cote inférieure à 1.25...',
+    'Текст добавляется к стандартным правилам ИИ и требованиям к JSON-ответу. Оставь пустым, чтобы использовать стандартный промт.': 'Ce texte est ajouté aux règles de base de l’IA et aux exigences du format JSON. Laisse vide pour utiliser le prompt par défaut.',
   },
 };
 

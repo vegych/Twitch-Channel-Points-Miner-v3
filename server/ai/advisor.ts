@@ -74,6 +74,12 @@ const SYSTEM_PROMPT = `Ты — аналитик тотализатора Twitch
 }
 Не переименовывай поля: именно outcomeId, probability, confidence.`;
 
+function composeSystemPrompt(extra?: string): string {
+  const cleaned = String(extra ?? '').trim().slice(0, 4000);
+  if (!cleaned) return SYSTEM_PROMPT;
+  return `${SYSTEM_PROMPT}\n\nДополнительные инструкции от пользователя (соблюдай их, но не меняй формат JSON-ответа):\n${cleaned}`;
+}
+
 export class AiAdvisor {
   private readonly gemini: GoogleGenAI | null;
   private readonly cache = new Map<string, PredictionAdvice>();
@@ -113,7 +119,11 @@ export class AiAdvisor {
   async advise(
     context: AdvisorContext,
     cacheKey?: string,
-    options: { timeoutMs?: number; proxyChain?: Array<string | null> } = {},
+    options: {
+      timeoutMs?: number;
+      proxyChain?: Array<string | null>;
+      systemPrompt?: string;
+    } = {},
   ): Promise<PredictionAdvice | null> {
     if (!this.enabled) return null;
     this.proxyChain = options.proxyChain ?? [];
@@ -123,12 +133,13 @@ export class AiAdvisor {
     }
 
     const prompt = buildPrompt(context);
+    const systemPrompt = composeSystemPrompt(options.systemPrompt);
     // Бюджет должен укладываться в окно предикшна: на 60 с нельзя думать 30 с.
     const budget = options.timeoutMs ?? this.options.timeoutMs ?? 25_000;
     const timeout = Math.max(5000, Math.min(budget, context.secondsLeft * 1000 - 1500));
 
     try {
-      const raw = await withTimeout(this.callModel(prompt, timeout), timeout);
+      const raw = await withTimeout(this.callModel(prompt, timeout, systemPrompt), timeout);
       const parsed = parseAdvice(raw);
       if (!parsed) return null;
 
@@ -154,8 +165,8 @@ export class AiAdvisor {
     }
   }
 
-  private async callModel(prompt: string, timeout: number): Promise<string> {
-    if (this.options.baseUrl) return this.callOpenAiCompatible(prompt);
+  private async callModel(prompt: string, timeout: number, systemPrompt = SYSTEM_PROMPT): Promise<string> {
+    if (this.options.baseUrl) return this.callOpenAiCompatible(prompt, systemPrompt);
 
     // Один запрос на проход. Раньше здесь была гонка трёх моделей —
     // это втрое быстрее сжигало дневную квоту free tier.
@@ -182,7 +193,7 @@ export class AiAdvisor {
             model,
             contents: prompt,
             config: {
-              systemInstruction: SYSTEM_PROMPT,
+              systemInstruction: systemPrompt,
               temperature: 0.2,
               responseMimeType: 'application/json',
             },
@@ -206,7 +217,7 @@ export class AiAdvisor {
     throw new Error(lastError.slice(0, 400) || 'ни одна модель Gemini не ответила');
   }
 
-  private async callOpenAiCompatible(prompt: string): Promise<string> {
+  private async callOpenAiCompatible(prompt: string, systemPrompt = SYSTEM_PROMPT): Promise<string> {
     const baseUrl = (this.options.baseUrl ?? process.env.AI_BASE_URL ?? '').replace(/\/+$/, '');
     const res = await fetchWithProxy(`${baseUrl}/chat/completions`, {
       method: 'POST',
@@ -221,7 +232,7 @@ export class AiAdvisor {
         temperature: 0.2,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: prompt },
         ],
       }),

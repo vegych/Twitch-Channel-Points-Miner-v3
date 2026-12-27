@@ -18,6 +18,8 @@ export interface ChannelStreak {
   streamId: string | null;
   /** WATCH_STREAK уже получен для этого streamId. */
   awarded: boolean;
+  /** Когда последний раз был получен WATCH_STREAK (для защиты перезапусков в тот же день). */
+  lastAwardedAt?: number;
   updatedAt: number;
 }
 
@@ -103,6 +105,7 @@ export class StreakStore {
     } else if (awardedStream) {
       // Бонус за текущий стрим уже получен: не сбрасываем при его окончании/смене.
       entry.awarded = true;
+      entry.lastAwardedAt = Date.now();
     }
     entry.updatedAt = Date.now();
     void this.save();
@@ -121,26 +124,32 @@ export class StreakStore {
     streamId: string,
     awardedStream: boolean | null = null,
     protectedDay = false,
+    restartSameDay = false,
   ): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
     let reset = false;
 
     if (entry.streamId && entry.streamId !== streamId) {
-      // Судьбу прошлого стрима решает его сохранённый флаг awarded.
-      // Если стример уже запускал стрим в этот день и стрик был получен —
-      // перезапуски в течение дня стрик не сбрасывают.
-      if (!entry.awarded && !protectedDay && entry.count > 0) reset = true;
+      // Прошлый стрим не получил WATCH_STREAK, но если новый стрим начался
+      // в тот же календарный день — это перезапуск, стрик не сгорает.
+      if (!entry.awarded && !protectedDay && !restartSameDay && awardedStream !== true && entry.count > 0) {
+        reset = true;
+      }
       entry.count = reset ? 0 : entry.count;
       entry.streamId = streamId;
-      entry.awarded = awardedStream === true;
+      entry.awarded = awardedStream === true || protectedDay;
       entry.updatedAt = Date.now();
       void this.save();
     } else if (!entry.streamId) {
+      if (!protectedDay && !restartSameDay && awardedStream !== true && entry.count > 0) {
+        reset = true;
+      }
+      entry.count = reset ? 0 : entry.count;
       entry.streamId = streamId;
-      entry.awarded = awardedStream === true;
+      entry.awarded = awardedStream === true || protectedDay;
       entry.updatedAt = Date.now();
       void this.save();
-    } else if (awardedStream === true && !entry.awarded) {
+    } else if ((awardedStream === true || protectedDay) && !entry.awarded) {
       // Синхронизация по статистике WATCH_STREAK за текущий стрим.
       // Не сбрасываем сохранённый awarded в false: событие могло не успеть
       // записаться в points.json при внезапной перезагрузке сервера.
@@ -152,30 +161,43 @@ export class StreakStore {
     return { reset, count: entry.count };
   }
 
-  /** Стрим закончился. Стрик сгорает, только если WATCH_STREAK не был получен за этот стрим. */
+  /**
+   * Стрим закончился. Счётчик не сбрасываем сразу: Twitch может отдать стрик
+   * на следующем стриме того же дня (перезапуск). Сброс произойдёт при старте
+   * нового стрима в другой календарный день, если бонус так и не был получен.
+   */
   onStreamEnd(
     accountId: string,
     login: string,
     streamId: string,
-    awardedStream: boolean | null = null,
-    protectedDay = false,
+    _awardedStream: boolean | null = null,
+    _protectedDay = false,
   ): { reset: boolean; count: number } {
     const entry = this.entry(accountId, login);
-    let reset = false;
 
     if (entry.streamId === streamId) {
-      const awarded = awardedStream === null ? entry.awarded : awardedStream;
-      if (!awarded && !protectedDay && entry.count > 0) {
-        reset = true;
-        entry.count = 0;
-      }
       entry.streamId = null;
       entry.awarded = false;
       entry.updatedAt = Date.now();
       void this.save();
     }
 
-    return { reset, count: entry.count };
+    return { reset: false, count: entry.count };
+  }
+
+  /** Сверка счётчика с Twitch (RewardList): обновляем число без сброса streamId/awarded. */
+  syncCount(accountId: string, login: string, count: number): { changed: boolean; count: number; awarded: boolean } {
+    const entry = this.entry(accountId, login);
+    const next = Math.max(0, Math.floor(Number(count) || 0));
+    if (entry.count === next) return { changed: false, count: entry.count, awarded: entry.awarded };
+    entry.count = next;
+    if (next === 0) {
+      entry.awarded = false;
+      entry.lastAwardedAt = undefined;
+    }
+    entry.updatedAt = Date.now();
+    void this.save();
+    return { changed: true, count: entry.count, awarded: entry.awarded };
   }
 
   /** Получен WATCH_STREAK: +1, но не больше одного раза за streamId. */
@@ -194,6 +216,7 @@ export class StreakStore {
 
     entry.count += 1;
     entry.awarded = true;
+    entry.lastAwardedAt = Date.now();
     if (streamId) entry.streamId = streamId;
     entry.updatedAt = Date.now();
     // Сохраняем сразу: при внезапном ребуте награда не должна теряться.
@@ -201,11 +224,37 @@ export class StreakStore {
     return { count: entry.count, incremented: true };
   }
 
-  snapshot(accountId: string): Record<string, { count: number; awarded: boolean; streamId: string | null }> {
+  snapshot(
+    accountId: string,
+  ): Record<
+    string,
+    {
+      count: number;
+      awarded: boolean;
+      streamId: string | null;
+      lastAwardedAt?: number;
+      updatedAt: number;
+    }
+  > {
     const account = this.data[accountId] ?? {};
-    const out: Record<string, { count: number; awarded: boolean; streamId: string | null }> = {};
+    const out: Record<
+      string,
+      {
+        count: number;
+        awarded: boolean;
+        streamId: string | null;
+        lastAwardedAt?: number;
+        updatedAt: number;
+      }
+    > = {};
     for (const [login, state] of Object.entries(account)) {
-      out[login] = { count: state.count, awarded: state.awarded, streamId: state.streamId };
+      out[login] = {
+        count: state.count,
+        awarded: state.awarded,
+        streamId: state.streamId,
+        lastAwardedAt: state.lastAwardedAt,
+        updatedAt: state.updatedAt,
+      };
     }
     return out;
   }
