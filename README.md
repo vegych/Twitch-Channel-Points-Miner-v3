@@ -115,7 +115,7 @@ The APK runs the same Node server inside the app and shows the UI in a WebView. 
 
 ## Mini App (Linux)
 
-On Linux `install.sh` does this by default: starts a quick tunnel, sets `PANEL_LOCAL_ONLY=false` and `MINIAPP_URL`, and the bot adds the menu button. Manual setup:
+On Linux `install.sh` does this by default with direct HTTPS: it obtains a Let's Encrypt certificate, sets `USE_HTTPS=true`, `HTTPS_PORT=8443`, `PANEL_LOCAL_ONLY=false` and `MINIAPP_URL`, and the bot adds the menu button. Manual setup:
 
 ```ini
 PANEL_LOCAL_ONLY=false

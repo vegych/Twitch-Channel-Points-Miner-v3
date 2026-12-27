@@ -118,7 +118,7 @@ systemctl stop twitch-miner
 
 ## Mini App (Linux)
 
-На Linux `install.sh` по умолчанию делает это сам: поднимает quick tunnel, ставит `PANEL_LOCAL_ONLY=false` и `MINIAPP_URL`, бот добавляет кнопку. Для ручной настройки:
+На Linux `install.sh` по умолчанию делает это сам через прямой HTTPS: получает сертификат Let's Encrypt, ставит `USE_HTTPS=true`, `HTTPS_PORT=8443`, `PANEL_LOCAL_ONLY=false` и `MINIAPP_URL`, бот добавляет кнопку. Для ручной настройки:
 
 ```ini
 PANEL_LOCAL_ONLY=false
