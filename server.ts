@@ -1162,34 +1162,6 @@ app.get('/api/stats/earnings', async (req: Request, res: Response) => {
   });
 });
 
-/** Ручное закрепление слотов просмотра: GET — состояние, POST — закрепить/обменять/сбросить. */
-app.get('/api/watch/slots', (req: Request, res: Response) => {
-  const accountId = String(req.query.accountId ?? '');
-  const status = accountId ? miner.watchSlotsStatus(accountId) : null;
-  if (!status) {
-    fail(res, 404, 'Аккаунт не запущен');
-    return;
-  }
-  res.json({ success: true, ...status });
-});
-
-app.post('/api/watch/slots', async (req: Request, res: Response) => {
-  const { accountId, slots, action } = req.body ?? {};
-  if (!accountId) {
-    fail(res, 400, 'Нужен accountId');
-    return;
-  }
-  try {
-    let status;
-    if (action === 'swap') status = await miner.swapWatchSlots(String(accountId));
-    else if (action === 'clear') status = await miner.clearWatchSlots(String(accountId));
-    else status = await miner.setWatchSlots(String(accountId), slots);
-    res.json({ success: true, ...status });
-  } catch (err) {
-    fail(res, 500, errorMessage(err));
-  }
-});
-
 /** Сводка по квестам и бейджам Twitch для аккаунта. */
 app.get('/api/rewards/current', (req: Request, res: Response) => {
   const accountId = String(req.query.accountId ?? '');

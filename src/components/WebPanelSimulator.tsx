@@ -824,8 +824,7 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
   const [pointsRange, setPointsRange] = useState<"1h" | "24h" | "7d" | "30d">("30d");
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
-  const [watchSlots, setWatchSlots] = useState<any>(null);
-  const [watchSlotsBusy, setWatchSlotsBusy] = useState<boolean>(false);
+  const [rewardsStatus, setRewardsStatus] = useState<any>(null);
   const [disabledDropsList, setDisabledDropsList] = useState<
     Array<{
       campaignId: string;
@@ -2622,25 +2621,25 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [showPointsStats, selectedAccount?.id, pointsRange]);
 
-  // Слоты просмотра: ручное закрепление/обмен и текущие цели + квесты Twitch.
+  // Квесты и бейджи Twitch для компактной строки на дашборде.
   useEffect(() => {
     const accountId = selectedAccount?.id;
     if (!accountId) {
-      setWatchSlots(null);
+      setRewardsStatus(null);
       return;
     }
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch(`/api/watch/slots?accountId=${encodeURIComponent(accountId)}`);
+        const res = await fetch(`/api/rewards/current?accountId=${encodeURIComponent(accountId)}`);
         const data = await res.json();
-        if (!cancelled && data.success) setWatchSlots(data);
+        if (!cancelled && data.success) setRewardsStatus(data);
       } catch {
         // некритично — следующий опрос обновит
       }
     };
     void load();
-    const timer = setInterval(load, 10_000);
+    const timer = setInterval(load, 30_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -2799,29 +2798,6 @@ export const WebPanelSimulator: React.FC = () => {
         },
         ...prev,
       ]);
-    }
-  };
-
-  // Ручное закрепление слотов просмотра, обмен слотов и возврат к авто-режиму.
-  const handleWatchSlotsAction = async (payload: {
-    slots?: Array<string | null>;
-    action?: "swap" | "clear";
-  }) => {
-    const accountId = selectedAccount?.id;
-    if (!accountId || watchSlotsBusy) return;
-    setWatchSlotsBusy(true);
-    try {
-      const res = await fetch("/api/watch/slots", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId, ...payload }),
-      });
-      const data = await res.json();
-      if (data.success) setWatchSlots(data);
-    } catch {
-      // следующий опрос вернёт актуальное состояние
-    } finally {
-      setWatchSlotsBusy(false);
     }
   };
 
@@ -3747,115 +3723,38 @@ export const WebPanelSimulator: React.FC = () => {
                 </div>
               </div>
 
-              {/* WATCH SLOTS: manual pin/swap + Twitch reward quests */}
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5 min-w-0">
-                    <Layers className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                    <span>Слоты просмотра (2)</span>
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
-                        watchSlots && !watchSlots.auto
-                          ? "bg-amber-950/60 border-amber-800/60 text-amber-300"
-                          : "bg-slate-950 border-slate-700 text-slate-400"
-                      }`}
-                    >
-                      {watchSlots && !watchSlots.auto ? "Ручное закрепление" : "Авто (приоритет)"}
-                    </span>
-                  </h4>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleWatchSlotsAction({ action: "swap" })}
-                      disabled={watchSlotsBusy}
-                      title="Поменять слоты 1 и 2 местами"
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-purple-200 border border-slate-700 text-[10px] font-mono font-bold cursor-pointer transition"
-                    >
-                      ⇄ Обменять
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleWatchSlotsAction({ action: "clear" })}
-                      disabled={watchSlotsBusy || !watchSlots || watchSlots.auto}
-                      title="Вернуть авто-подбор по приоритету"
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 border border-slate-700 text-[10px] font-mono font-bold cursor-pointer transition"
-                    >
-                      Авто
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[0, 1].map((slot) => {
-                    const pin = watchSlots?.pins?.[slot] ?? "";
-                    const current = watchSlots?.slots?.[slot] ?? null;
-                    const options = Array.isArray(watchSlots?.available) ? watchSlots.available : [];
-                    return (
-                      <div key={slot} className="rounded-lg bg-slate-950 border border-slate-800 p-2.5 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                          <span className="text-slate-400 font-bold">Слот {slot + 1}</span>
-                          <span className="text-emerald-300 truncate" title="Что реально смотрится сейчас">
-                            {current ? `▶ ${current}` : "—"}
-                          </span>
-                        </div>
-                        <select
-                          value={String(pin).toLowerCase()}
-                          disabled={watchSlotsBusy}
-                          onChange={(e) => {
-                            const next = [watchSlots?.pins?.[0] ?? null, watchSlots?.pins?.[1] ?? null];
-                            next[slot] = e.target.value || null;
-                            void handleWatchSlotsAction({ slots: next });
-                          }}
-                          aria-label={`Канал для слота ${slot + 1}`}
-                          className="w-full h-8 bg-slate-900 border border-slate-700 rounded-lg px-2 text-[11px] font-mono text-purple-200 focus:border-purple-500 focus:outline-none"
-                        >
-                          <option value="">Авто (очередь)</option>
-                          {pin &&
-                            !options.some(
-                              (o: any) => String(o.login).toLowerCase() === String(pin).toLowerCase(),
-                            ) && <option value={String(pin).toLowerCase()}>{pin}</option>}
-                          {options.map((o: any) => (
-                            <option key={o.login} value={String(o.login).toLowerCase()}>
-                              {o.isLive ? "🟢" : "⚪"} {o.login}
-                              {o.game ? ` · ${o.game}` : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+              {/* TWITCH QUESTS: compact progress line */}
+              {rewardsStatus &&
+              ((rewardsStatus.targets ?? []).some((t: any) => !t.isSitewide) ||
+                (rewardsStatus.inProgress ?? []).length > 0) ? (
+                <div className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-[10px] sm:text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-violet-300 font-bold">🎯 Квесты Twitch:</span>
+                  {(() => {
+                    const questTargets = (rewardsStatus.targets ?? []).filter(
+                      (t: any) => !t.isSitewide,
                     );
-                  })}
+                    const shown =
+                      questTargets.length > 0
+                        ? questTargets.slice(0, 2)
+                        : (rewardsStatus.inProgress ?? []).slice(0, 2);
+                    return shown.map((q: any, idx: number) => (
+                      <span
+                        key={`${q.campaignId}-${idx}`}
+                        className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-900/50 text-violet-200"
+                      >
+                        {q.campaignName}
+                        {q.gameName ? ` · ${q.gameName}` : ""}: {q.percent ?? 0}%
+                        {Number.isFinite(Number(q.goalMinutes)) && Number(q.goalMinutes) > 0
+                          ? ` (${q.watchedMinutes}/${q.goalMinutes} мин)`
+                          : ""}
+                      </span>
+                    ));
+                  })()}
+                  {rewardsStatus.badgesOwned > 0 && (
+                    <span>· бейджей: {rewardsStatus.badgesOwned}</span>
+                  )}
                 </div>
-                {watchSlots?.rewards &&
-                ((watchSlots.rewards.targets ?? []).some((t: any) => !t.isSitewide) ||
-                  (watchSlots.rewards.inProgress ?? []).length > 0) ? (
-                  <div className="text-[10px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="text-violet-300 font-bold">🎯 Квесты Twitch:</span>
-                    {(() => {
-                      const questTargets = (watchSlots.rewards.targets ?? []).filter(
-                        (t: any) => !t.isSitewide,
-                      );
-                      const shown =
-                        questTargets.length > 0
-                          ? questTargets.slice(0, 2)
-                          : (watchSlots.rewards.inProgress ?? []).slice(0, 2);
-                      return shown.map((q: any, idx: number) => (
-                        <span
-                          key={`${q.campaignId}-${idx}`}
-                          className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-900/50 text-violet-200"
-                        >
-                          {q.campaignName}
-                          {q.gameName ? ` · ${q.gameName}` : ""}: {q.percent ?? 0}%
-                          {Number.isFinite(Number(q.goalMinutes)) && Number(q.goalMinutes) > 0
-                            ? ` (${q.watchedMinutes}/${q.goalMinutes} мин)`
-                            : ""}
-                        </span>
-                      ));
-                    })()}
-                    {watchSlots.rewards.badgesOwned > 0 && (
-                      <span>· бейджей: {watchSlots.rewards.badgesOwned}</span>
-                    )}
-                  </div>
-                ) : null}
-              </div>
+              ) : null}
 
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
               <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-5 space-y-4">
