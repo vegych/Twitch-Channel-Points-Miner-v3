@@ -31,6 +31,10 @@ const copy = (from, to = from) => {
 copy('dist');
 copy('.env.example');
 copy('package.json');
+// Для самообновления по кнопке из Telegram: node-версия сервера и lock-файл.
+copy('server.mjs');
+copy('server.cjs');
+copy('package-lock.json');
 copy('README.md');
 copy('README.ru.md');
 copy('scripts/install.sh', 'install.sh');

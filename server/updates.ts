@@ -33,6 +33,8 @@ interface PersistedState {
   name?: string | null;
   publishedAt?: string | null;
   checkedAt?: number;
+  /** Версия, файлы которой уже заменены кнопкой Telegram и ждут перезапуска. */
+  pendingRestartTag?: string;
 }
 
 let state: UpdateInfo = {
@@ -69,7 +71,7 @@ function parseVersion(value: string): [number, number, number] {
   return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
 }
 
-function isNewer(latest: string, current: string): boolean {
+export function isNewerVersion(latest: string, current: string): boolean {
   const a = parseVersion(latest);
   const b = parseVersion(current);
   for (let i = 0; i < 3; i += 1) {
@@ -77,6 +79,8 @@ function isNewer(latest: string, current: string): boolean {
   }
   return false;
 }
+
+const isNewer = isNewerVersion;
 
 function stateFile(root: string): string {
   return path.join(root, 'updates.json');
@@ -96,6 +100,16 @@ function writePersisted(root: string, value: PersistedState): void {
   } catch {
     // updates.json не критичен: уведомление просто повторится
   }
+}
+
+/** Помечаем версию как установленную кнопкой: после перезапуска подтвердим в лог. */
+export function markPendingRestart(root: string, tag: string): void {
+  const persisted = readPersisted(root);
+  writePersisted(root, {
+    ...persisted,
+    lastNotified: tag,
+    pendingRestartTag: tag,
+  });
 }
 
 async function fetchLatestRelease(chain: Array<string | null> = []): Promise<{
@@ -151,9 +165,20 @@ export async function checkForUpdates(
   proxyChain?: () => Array<string | null>,
 ): Promise<UpdateInfo> {
   const current = readAppVersion(root);
-  const persisted = readPersisted(root);
+  let persisted = readPersisted(root);
   const checkedAt = Date.now();
   const chain = proxyChain?.() ?? [];
+
+  // Подтверждение обновления, установленного кнопкой в Telegram.
+  if (persisted.pendingRestartTag && !isNewer(persisted.pendingRestartTag, current)) {
+    const installedTag = persisted.pendingRestartTag;
+    log('success', `✅ Обновление до v${installedTag} установлено`, {
+      category: 'SYSTEM',
+      updateInstalled: installedTag,
+    });
+    persisted = { ...persisted, pendingRestartTag: undefined };
+    writePersisted(root, persisted);
+  }
 
   try {
     const release = await fetchLatestRelease(chain);
@@ -172,7 +197,7 @@ export async function checkForUpdates(
       log(
         'success',
         `🔔 Доступно обновление v${release.tag} (установлена v${current}): ${release.url}`,
-        { category: 'SYSTEM', updateAvailable: release.tag },
+        { category: 'SYSTEM', updateAvailable: release.tag, updateUrl: release.url },
       );
       writePersisted(root, {
         lastNotified: release.tag,

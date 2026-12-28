@@ -42,7 +42,8 @@ import { classifyTelegramEvent } from './server/telegram/events';
 import { normalizeLanguage } from './server/i18n';
 import { checkPassword, clearCookie, isPasswordEnabled, sessionCookie, sessionInfo } from './server/auth';
 import { validateInitData, diagnoseInitData } from './server/telegram/auth';
-import { getUpdateInfo, startUpdateChecks } from './server/updates';
+import { getUpdateInfo, markPendingRestart, startUpdateChecks } from './server/updates';
+import { installReleaseUpdate } from './server/autoupdate';
 
 // Портативная сборка (pkg/SEA) запускается как .exe: данные и .env лежат
 // рядом с исполняемым файлом, а не в текущем каталоге проводника.
@@ -139,6 +140,9 @@ bus.on('event', (event: any) => {
 const windowsExe = PACKAGED && process.platform === 'win32';
 const android = process.platform === 'android';
 const localOnly = windowsExe || android || process.env.PANEL_LOCAL_ONLY !== 'false';
+// Кнопка «Обновить» в Telegram: только Linux-сервер, запущенный через node server.mjs.
+const canSelfUpdate = process.platform === 'linux' && !PACKAGED && !android;
+const systemdManaged = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM);
 
 const startupTelegram = startupConfig.telegram ?? {};
 const telegramToken =
@@ -163,8 +167,8 @@ const telegramBot = new TelegramBot({
     const type = classifyTelegramEvent(event);
 
     // Системные/служебные строки в Telegram не дублируем (в панели они остаются).
-    // Исключение — уведомление о новой версии.
-    if (!type) return Boolean(event?.updateAvailable);
+    // Исключения — новая версия и подтверждение установленного обновления.
+    if (!type) return Boolean(event?.updateAvailable || event?.updateInstalled);
 
     if (!Array.isArray(events) || events.length === 0) return true;
     // Совместимость с ранним id события рассуждений ИИ.
@@ -173,6 +177,35 @@ const telegramBot = new TelegramBot({
     }
     return events.includes(type);
   },
+  // Самообновление по кнопке под уведомлением о релизе (только Linux + node server.mjs).
+  onUpdate: canSelfUpdate
+    ? async (tag: string) => {
+        const result = await installReleaseUpdate(ROOT, tag, () => anyProxyChain(store.readSync()));
+        if (result.ok && result.restart) {
+          const cleanTag = tag.replace(/^v/i, '');
+          markPendingRestart(ROOT, cleanTag);
+          if (!systemdManaged) {
+            return {
+              ...result,
+              restart: false,
+              message: `${result.message}. Перезапустите панель вручную, чтобы применить изменения.`,
+            };
+          }
+        }
+        return result;
+      }
+    : undefined,
+  restartAfterUpdate:
+    canSelfUpdate && systemdManaged
+      ? () => {
+          // Сбрасываем буфер поинтов на диск, затем выходим — systemd
+          // (Restart=always) поднимет процесс с новым server.mjs.
+          void pointsStats
+            .flush()
+            .catch(() => undefined)
+            .finally(() => setTimeout(() => process.exit(0), 800));
+        }
+      : undefined,
 });
 
 if (telegramBot.enabled) {
@@ -1234,7 +1267,44 @@ async function ensureSelfSignedCert() {
 // ---------------------------------------------------------------- health
 
 app.get('/api/updates', (_req: Request, res: Response) => {
-  res.json({ success: true, ...getUpdateInfo() });
+  res.json({ success: true, ...getUpdateInfo(), canSelfUpdate });
+});
+
+/** Самообновление сервера (то же действие, что и кнопка «Обновить» в Telegram). */
+app.post('/api/updates/install', async (req: Request, res: Response) => {
+  if (!canSelfUpdate) {
+    fail(res, 400, 'Автообновление доступно только на Linux-сервере (node server.mjs)');
+    return;
+  }
+  const tag = String(req.body?.tag ?? getUpdateInfo().latest ?? '')
+    .replace(/^v/i, '')
+    .trim();
+  if (!tag) {
+    fail(res, 400, 'Не указана версия для обновления');
+    return;
+  }
+  try {
+    const result = await installReleaseUpdate(ROOT, tag, () => anyProxyChain(store.readSync()));
+    if (result.ok && result.restart) {
+      markPendingRestart(ROOT, tag);
+      if (systemdManaged) {
+        res.json({ success: true, ...result, restarting: true });
+        setTimeout(() => process.exit(0), 1500);
+        return;
+      }
+      res.json({
+        success: true,
+        ...result,
+        restart: false,
+        restarting: false,
+        message: `${result.message}. Перезапустите панель вручную, чтобы применить изменения.`,
+      });
+      return;
+    }
+    res.json({ success: result.ok, ...result });
+  } catch (err) {
+    fail(res, 500, errorMessage(err));
+  }
 });
 
 app.get('/api/health', async (_req: Request, res: Response) => {
