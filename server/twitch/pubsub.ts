@@ -52,10 +52,15 @@ export interface PredictionEvent {
   winningOutcomeId: string | null;
 }
 
+export interface PubSubLogMeta {
+  connectionProblem?: boolean;
+  service?: string;
+}
+
 export interface PubSubOptions {
   /** Токен для приватных топиков. Без префикса "oauth:". */
   authToken?: () => Promise<string | null>;
-  onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
+  onLog?: (level: 'info' | 'warn' | 'error' | 'success', message: string, meta?: PubSubLogMeta) => void;
   /** Логировать незнакомые топики/типы — чтобы поймать новые фичи Twitch. */
   debugUnknown?: boolean;
   /** Прокси-цепочка аккаунта для WebSocket. */
@@ -70,6 +75,9 @@ export class TwitchPubSub extends EventEmitter {
   private attempts = 0;
   private closed = false;
   private lastListenAt = 0;
+  /** Когда соединение пропало (для эскалации алертов при долгом простое). */
+  private disconnectedAt = 0;
+  private alertLevel = 0;
 
   constructor(private readonly options: PubSubOptions = {}) {
     super();
@@ -96,6 +104,12 @@ export class TwitchPubSub extends EventEmitter {
 
     socket.on('open', async () => {
       this.attempts = 0;
+      if (this.disconnectedAt) {
+        const downMinutes = Math.round((Date.now() - this.disconnectedAt) / 60_000);
+        if (downMinutes >= 2) this.log('success', `PubSub снова на связи (простой ~${downMinutes} мин)`);
+        this.disconnectedAt = 0;
+        this.alertLevel = 0;
+      }
       this.emit('state', 'connected');
       this.startPing();
       await this.sendListen([...this.topics]);
@@ -106,8 +120,12 @@ export class TwitchPubSub extends EventEmitter {
     socket.on('close', () => {
       this.stopPing();
       this.socket = null;
+      if (!this.disconnectedAt) this.disconnectedAt = Date.now();
       this.emit('state', 'disconnected');
-      if (!this.closed) this.scheduleReconnect();
+      if (!this.closed) {
+        this.checkOutageEscalation();
+        this.scheduleReconnect();
+      }
     });
 
     socket.on('error', (err) => {
@@ -201,14 +219,46 @@ export class TwitchPubSub extends EventEmitter {
     }
   }
 
+  /**
+   * Переподключение с экспоненциальным backoff (1 с → 5 мин) и разбросом,
+   * чтобы после сбоя сети не долбить Twitch всем аккаунтом одновременно.
+   */
   private scheduleReconnect(): void {
     if (this.reconnectTimer) return;
-    const delay = Math.min(60_000, 1000 * 2 ** this.attempts) + Math.random() * 500;
+    const exponent = Math.min(this.attempts, 9);
+    const delay = Math.min(5 * 60_000, 1000 * 2 ** exponent) + Math.random() * 1000;
     this.attempts += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
+      if (this.closed) return;
+      this.checkOutageEscalation();
       this.connect();
     }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  /** Эскалация алертов, если PubSub не поднимается 5 / 15 минут подряд. */
+  private checkOutageEscalation(): void {
+    if (!this.disconnectedAt || this.closed) return;
+    const downMs = Date.now() - this.disconnectedAt;
+    const minutes = Math.round(downMs / 60_000);
+    const level = downMs >= 15 * 60_000 ? 2 : downMs >= 5 * 60_000 ? 1 : 0;
+    if (level <= this.alertLevel) return;
+    this.alertLevel = level;
+
+    if (level === 1) {
+      this.log(
+        'warn',
+        `⚠️ PubSub не подключён уже ${minutes} мин — переподключаюсь с backoff (до 5 мин)`,
+        { connectionProblem: true, service: 'PubSub' },
+      );
+    } else {
+      this.log(
+        'error',
+        `⚠️ PubSub недоступен ${minutes} мин — проверьте сеть/прокси аккаунта`,
+        { connectionProblem: true, service: 'PubSub' },
+      );
+    }
   }
 
   private handleMessage(raw: string): void {
@@ -320,8 +370,8 @@ export class TwitchPubSub extends EventEmitter {
     this.emit('prediction', String(payload.type ?? 'unknown'), mapped);
   }
 
-  private log(level: 'info' | 'warn' | 'error', message: string): void {
-    this.options.onLog?.(level, message);
+  private log(level: 'info' | 'warn' | 'error' | 'success', message: string, meta?: PubSubLogMeta): void {
+    this.options.onLog?.(level, message, meta);
   }
 }
 

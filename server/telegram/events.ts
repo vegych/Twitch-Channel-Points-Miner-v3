@@ -12,12 +12,14 @@ export function classifyTelegramEvent(event: any): string | null {
   const category = String(event?.category ?? '').toUpperCase();
   const level = String(event?.level ?? 'info').toLowerCase();
 
+  if (event?.connectionProblem) return 'CONNECTION_PROBLEM';
   if (event?.mention) return 'CHAT_MENTION';
   if (event?.watchProblem) return 'WATCH_PROBLEM';
   // Обновления шлём всегда: это системное уведомление, а не спам аккаунта.
   if (event?.updateAvailable) return null;
-  // Новые события ставок/дропов помечаются явно — надёжнее, чем разбор текста.
+  // Новые события ставок/дропов/квестов помечаются явно — надёжнее, чем разбор текста.
   if (event?.betEvent) return String(event.betEvent);
+  if (event?.rewardEvent) return String(event.rewardEvent);
   if (event?.dropEvent) return String(event.dropEvent);
 
   switch (reason) {

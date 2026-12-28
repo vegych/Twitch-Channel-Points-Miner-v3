@@ -10,6 +10,8 @@
  * опроса статусов. Таймеры ничего не «рисуют».
  */
 
+import { promises as fs, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { ConfigStore, PanelConfig, AccountRecord, accountToken } from './store';
 import { AccountRegistry, StatusMonitor, deviceIdFor } from './monitor';
 import { TwitchGql, isTokenRejected } from './twitch/gql';
@@ -27,6 +29,8 @@ import { buildProxyChain, type ProxyPurpose } from './proxy';
 import { PointsStats } from './points-stats';
 import { StreakStore } from './streaks';
 import { DropsTracker } from './drops';
+import { RewardsTracker } from './rewards';
+import type { RewardPick } from './rewards';
 import { WatchService } from './watch';
 import type { WatchTarget } from './watch';
 import { emitEvent, log } from './bus';
@@ -60,6 +64,13 @@ export class AccountRuntime {
   readonly pubsub: TwitchPubSub;
   readonly chat: TwitchChat;
   readonly drops: DropsTracker;
+  readonly rewards: RewardsTracker;
+
+  /** Ручное закрепление каналов за слотами просмотра (null — авто). */
+  private slotPins: [string | null, string | null] = [null, null];
+  private slotSaveTimer: NodeJS.Timeout | null = null;
+  private lastRewardsAt = 0;
+  private lastRewardPickKey = '';
 
   private userId: string | null = null;
   private tracked = new Map<string, TrackedChannel>();
@@ -115,8 +126,13 @@ export class AccountRuntime {
   /** Детектор застоя дропов: кампания → наблюдение за прогрессом на закреплённом канале. */
   private dropStall = new Map<
     string,
-    { pinned: string; progress: number; since: number; logged: boolean; blocked: Set<string> }
+    { pinned: string; progress: number; since: number; logged: boolean; blocked: Set<string>; attempts: number }
   >();
+  /**
+   * Эскалация по застрявшим кампаниям: сколько застоев подряд и какие каналы
+   * уже не помогли. Живёт дольше паузы, сбрасывается при росте прогресса.
+   */
+  private dropEscalation = new Map<string, { attempts: number; blocked: Set<string>; lastStallAt: number }>();
   /** Результаты ставок, которые уже залогированы (points-earned и event-resolved не дублируются). */
   private resultLogged = new Set<string>();
   /** Держим выбранные каналы дольше одного тика — иначе просмотр не накапливается. */
@@ -143,13 +159,16 @@ export class AccountRuntime {
       mentionWithoutAt: Boolean((config.minerSettings as Record<string, any> | undefined)?.disableAtInNickname),
       onMention: ({ channel, user, text }) => this.handleMention(channel, user, text),
       getProxyChain: () => this.proxyChain('twitch'),
+      onLog: (level, message) =>
+        log(level, `[${this.account.username}] ${message}`, { accountId: this.account.id }),
     });
     this.pubsub = new TwitchPubSub({
       authToken: async () => {
         const current = await this.deps.registry.find(this.account.id);
         return current ? accountToken(current) : null;
       },
-      onLog: (level, message) => log(level, `[${this.account.username}] ${message}`, { accountId: this.account.id }),
+      onLog: (level, message, meta) =>
+        log(level, `[${this.account.username}] ${message}`, { accountId: this.account.id, ...(meta ?? {}) }),
       debugUnknown: process.env.PUBSUB_DEBUG === 'true',
       getProxyChain: () => this.proxyChain('twitch'),
     });
@@ -162,6 +181,129 @@ export class AccountRuntime {
       stateDir: this.deps.stateDir,
       getFarmingState: (progress) => this.farmingStateFor(progress),
     });
+    this.rewards = new RewardsTracker({
+      accountId: account.id,
+      getLanguage: () => this.lang,
+      stateDir: this.deps.stateDir,
+      shouldTrack: () => this.config.minerSettings?.trackRewards !== false,
+    });
+    this.loadWatchSlots();
+  }
+
+  // ------------------------------------------------------------ слоты просмотра
+
+  private get slotFile(): string | null {
+    if (!this.deps.stateDir) return null;
+    const safe = this.account.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(this.deps.stateDir, `watch-slots-${safe}.json`);
+  }
+
+  private loadWatchSlots(): void {
+    const file = this.slotFile;
+    if (!file) return;
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as { slots?: unknown };
+      const list = Array.isArray(raw?.slots) ? raw.slots : [];
+      this.slotPins = [0, 1].map((index) => {
+        const value = list[index];
+        return typeof value === 'string' && value.trim() ? value.trim().toLowerCase() : null;
+      }) as [string | null, string | null];
+      if (this.slotPins[0] && this.slotPins[0] === this.slotPins[1]) this.slotPins[1] = null;
+    } catch {
+      // файла ещё нет — работаем в авто-режиме
+    }
+  }
+
+  private scheduleSlotSave(): void {
+    if (!this.slotFile || this.slotSaveTimer) return;
+    this.slotSaveTimer = setTimeout(() => {
+      this.slotSaveTimer = null;
+      void this.saveWatchSlots();
+    }, 400);
+    this.slotSaveTimer.unref?.();
+  }
+
+  private async saveWatchSlots(): Promise<void> {
+    const file = this.slotFile;
+    if (!file) return;
+    try {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, `${JSON.stringify({ slots: this.slotPins }, null, 2)}\n`, 'utf8');
+      await fs.rename(tmp, file);
+    } catch {
+      // некритично: после рестарта слоты вернутся в авто-режим
+    }
+  }
+
+  /** Состояние слотов просмотра: закрепления, фактические цели и доступные каналы. */
+  watchSlotsStatus() {
+    const targets = this.currentTargets.map((target) => target.login);
+    const available = [...this.tracked.values()]
+      .map((channel) => ({
+        login: channel.login,
+        isLive: Boolean(this.online.get(channel.channelId) && channel.streamId),
+        game: channel.game,
+      }))
+      .sort((a, b) => Number(b.isLive) - Number(a.isLive) || a.login.localeCompare(b.login));
+    return {
+      accountId: this.account.id,
+      pins: [...this.slotPins] as Array<string | null>,
+      slots: [targets[0] ?? null, targets[1] ?? null] as Array<string | null>,
+      auto: !this.slotPins.some(Boolean),
+      available,
+      rewards: this.rewards.summary(),
+    };
+  }
+
+  /** Закрепить каналы за слотами 1/2 (null — авто-подбор для этого слота). */
+  async setWatchSlots(next: unknown): Promise<ReturnType<AccountRuntime['watchSlotsStatus']>> {
+    const list = Array.isArray(next) ? next : [];
+    const known = new Set<string>();
+    for (const channel of this.tracked.values()) known.add(channel.login.toLowerCase());
+    for (const streamer of (this.account.streamers ?? []) as Array<Record<string, any>>) {
+      const login = String(streamer?.name ?? '').trim().toLowerCase();
+      if (login) known.add(login);
+    }
+
+    const normalize = (value: unknown): string | null => {
+      if (value === null || value === undefined) return null;
+      const login = String(value).trim().toLowerCase();
+      if (!login || !known.has(login)) return null;
+      return login;
+    };
+    const pins: [string | null, string | null] = [normalize(list[0]), normalize(list[1])];
+    if (pins[0] && pins[0] === pins[1]) pins[1] = null;
+
+    const changed = pins[0] !== this.slotPins[0] || pins[1] !== this.slotPins[1];
+    this.slotPins = pins;
+    if (changed) {
+      this.targetsUntil = 0;
+      this.scheduleSlotSave();
+      const label = (value: string | null) => value ?? 'авто';
+      log('info', `📌 Слоты просмотра: слот 1 → ${label(pins[0])}, слот 2 → ${label(pins[1])}`, {
+        category: 'SYSTEM',
+        accountId: this.account.id,
+      });
+    }
+    return this.watchSlotsStatus();
+  }
+
+  /** Поменять слоты 1 и 2 местами (если закреплений нет — закрепить текущие цели наоборот). */
+  async swapWatchSlots(): Promise<ReturnType<AccountRuntime['watchSlotsStatus']>> {
+    let current: [string | null, string | null] = [this.slotPins[0], this.slotPins[1]];
+    if (!current[0] && !current[1]) {
+      current = [
+        this.currentTargets[0]?.login?.toLowerCase() ?? null,
+        this.currentTargets[1]?.login?.toLowerCase() ?? null,
+      ];
+    }
+    return this.setWatchSlots([current[1], current[0]]);
+  }
+
+  /** Вернуть авто-подбор слотов. */
+  async clearWatchSlots(): Promise<ReturnType<AccountRuntime['watchSlotsStatus']>> {
+    return this.setWatchSlots([null, null]);
   }
 
   get accountId(): string {
@@ -246,6 +388,16 @@ export class AccountRuntime {
         required: drop.requiredMinutes,
         percent: drop.percent,
         channels: drop.channelLogins,
+      })),
+      /** Ручное закрепление слотов: [слот 1, слот 2] (null — авто). */
+      slotPins: [...this.slotPins],
+      rewards: this.rewards.summary(),
+      dropStalls: [...this.dropStall.entries()].map(([campaignId, state]) => ({
+        campaignId,
+        pinned: state.pinned,
+        attempts: state.attempts,
+        stalledMinutes: Math.max(0, Math.round((Date.now() - state.since) / 60_000)),
+        blocked: [...state.blocked],
       })),
     };
   }
@@ -438,52 +590,102 @@ export class AccountRuntime {
     this.applyWatchOrder(orderItems);
 
     // Порядок слотов:
+    //   0. ручное закрепление слота (если закреплённый канал в эфире);
     //   1. стрики (каналы, которые ещё и двигают кампанию, — впереди);
-    //   2. гарантия дропа: если среди выбранных нет ни одного канала активной
-    //      кампании, последний слот отдаём самому «горящему» закреплённому каналу;
-    //   3. если стриков нет — слоты под дропсы, по одному каналу на кампанию;
-    //   4. остаток — обычный просмотр в выбранном порядке.
-    // Так стрики не теряются (drop-канал всё равно получает минуты стрика),
-    // но и кампания не стоит на месте, пока очередь стриков не опустеет.
+    //   2. дропы, по одному закреплённому каналу на кампанию;
+    //   3. watch-minute квесты Twitch (игровой канал под незавершённый квест),
+    //      только если после стриков и дропов остался свободный слот;
+    //   4. обычный просмотр в выбранном порядке.
     const streakDrop = streakItems.filter((item) => plan.has(item.login.toLowerCase()));
     const streakPlain = streakItems.filter((item) => !plan.has(item.login.toLowerCase()));
     const orderedStreaks = [...streakDrop, ...streakPlain];
     const dropTargets = [...plan.entries()].sort((a, b) => a[1].remainingMinutes - b[1].remainingMinutes);
 
-    const picked: string[] = [];
+    const pinnedLive: Array<string | null> = [0, 1].map((index) => {
+      const pin = this.slotPins[index];
+      if (!pin) return null;
+      const channel = live.find((candidate) => candidate.login.toLowerCase() === pin);
+      return channel ? channel.login : null;
+    });
+    const pinnedKeys = new Set(
+      pinnedLive.filter((login): login is string => Boolean(login)).map((login) => login.toLowerCase()),
+    );
+
+    let rewardPick: RewardPick | null = null;
+    if (this.config.minerSettings?.steerRewards !== false) {
+      rewardPick = this.rewards.pickChannel(
+        live.map((channel) => ({
+          login: channel.login,
+          gameId: channel.gameId,
+          gameName: channel.game,
+        })),
+      );
+      const pickKey = rewardPick ? `${rewardPick.target.campaignId}:${rewardPick.login}` : '';
+      if (pickKey && pickKey !== this.lastRewardPickKey) {
+        this.lastRewardPickKey = pickKey;
+        log(
+          'info',
+          `🎯 Квест Twitch «${rewardPick!.target.campaignName}» (${rewardPick!.target.gameName ?? 'любая игра'}): свободный слот → ${rewardPick!.login} (${rewardPick!.target.watchedMinutes}/${rewardPick!.target.goalMinutes} мин)`,
+          { category: 'SYSTEM', accountId: this.account.id },
+        );
+      } else if (!pickKey) {
+        this.lastRewardPickKey = '';
+      }
+    }
+
+    const autoPicked: string[] = [];
     const add = (login: string | null | undefined) => {
-      if (!login || picked.length >= 2 || picked.includes(login)) return;
-      picked.push(login);
+      if (!login || autoPicked.length >= 2) return;
+      const key = login.toLowerCase();
+      if (pinnedKeys.has(key) || autoPicked.some((item) => item.toLowerCase() === key)) return;
+      autoPicked.push(login);
     };
 
     for (const item of orderedStreaks) {
       add(item.login);
-      if (picked.length >= 2) break;
+      if (autoPicked.length >= 2) break;
     }
 
-    // Стрики имеют приоритет: канал из очереди стриков не вытесняем дропсами
-    // (раньше единственный стрик-слот заменялся drop-каналом, и, например,
-    // streamer_b мог вообще не смотреть). Дропы занимают только оставшиеся слоты.
+    // Стрики имеют приоритет: канал из очереди стриков не вытесняем дропсами.
+    // Дропы занимают только оставшиеся слоты.
     for (const [login] of dropTargets) {
       add(login);
-      if (picked.length >= 2) break;
+      if (autoPicked.length >= 2) break;
+    }
+
+    // Квесты Twitch — только когда стрики собраны и дропы не занимают слот.
+    if (rewardPick) {
+      add(rewardPick.login);
     }
 
     for (const item of orderItems) {
       add(item.login);
-      if (picked.length >= 2) break;
+      if (autoPicked.length >= 2) break;
     }
 
-    return picked.map((login) => {
-      const channel = live.find((candidate) => candidate.login === login) as (typeof live)[number];
-      return {
-        login: channel.login,
-        channelId: channel.channelId,
-        streamId: channel.streamId as string,
-        game: channel.game,
-        gameId: channel.gameId,
-      };
-    });
+    // Собираем итог по позициям: закреплённые каналы остаются в своих слотах,
+    // остальные места заполняются авто-подбором по порядку приоритетов.
+    const picked: Array<string | null> = [pinnedLive[0], pinnedLive[1]];
+    let autoIndex = 0;
+    for (let slot = 0; slot < 2; slot += 1) {
+      if (!picked[slot] && autoIndex < autoPicked.length) {
+        picked[slot] = autoPicked[autoIndex];
+        autoIndex += 1;
+      }
+    }
+
+    return picked
+      .filter((login): login is string => Boolean(login))
+      .map((login) => {
+        const channel = live.find((candidate) => candidate.login === login) as (typeof live)[number];
+        return {
+          login: channel.login,
+          channelId: channel.channelId,
+          streamId: channel.streamId as string,
+          game: channel.game,
+          gameId: channel.gameId,
+        };
+      });
   }
 
   /**
@@ -523,6 +725,7 @@ export class AccountRuntime {
       const progress = progressByCampaign.get(campaignId);
       if (progress === undefined) {
         this.dropStall.delete(campaignId);
+        this.dropEscalation.delete(campaignId);
         continue;
       }
 
@@ -556,6 +759,7 @@ export class AccountRuntime {
           since: now,
           logged: false,
           blocked: new Set(),
+          attempts: this.dropEscalation.get(campaignId)?.attempts ?? 0,
         });
         continue;
       }
@@ -573,13 +777,29 @@ export class AccountRuntime {
         state.progress = progress;
         state.since = now;
         state.logged = false;
-        if (advanced) state.blocked.clear();
+        if (advanced) {
+          state.blocked.clear();
+          state.attempts = 0;
+          // Прогресс пошёл — снимаем эскалацию по кампании.
+          this.dropEscalation.delete(campaignId);
+        }
         continue;
       }
 
       if (now - state.since < stallMs) continue;
 
-      state.blocked.add(pinned);
+      // Застой: эскалируем — считаем попытки и копим каналы, которые не помогли.
+      const esc = this.dropEscalation.get(campaignId) ?? {
+        attempts: 0,
+        blocked: new Set<string>(),
+        lastStallAt: 0,
+      };
+      esc.attempts += 1;
+      esc.lastStallAt = now;
+      esc.blocked.add(pinned);
+      this.dropEscalation.set(campaignId, esc);
+      const attempt = esc.attempts;
+
       const alt = this.drops.alternativeChannelForCampaign(
         campaignId,
         pinned,
@@ -589,7 +809,7 @@ export class AccountRuntime {
           );
           return Boolean(candidate && this.online.get(candidate.channelId));
         },
-        state.blocked,
+        esc.blocked,
       );
       const name = names.get(campaignId) ?? campaignId;
 
@@ -601,24 +821,48 @@ export class AccountRuntime {
           progress,
           since: now,
           logged: false,
-          blocked: state.blocked,
+          blocked: new Set(esc.blocked),
+          attempts: attempt,
         });
-        log('warn', `🔄 Дроп-прогресс «${name}» не меняется ${stalledMinutes} мин — переключаю канал: ${pinned} → ${alt}`, {
-          category: 'DROP',
-          accountId: this.account.id,
-          streamer: name,
-        });
+        log(
+          attempt > 1 ? 'error' : 'warn',
+          attempt > 1
+            ? `🔁 Дроп-прогресс «${name}» снова не меняется (застой №${attempt}, ${stalledMinutes} мин) — переключаю канал: ${pinned} → ${alt}`
+            : `🔄 Дроп-прогресс «${name}» не меняется ${stalledMinutes} мин — переключаю канал: ${pinned} → ${alt}`,
+          {
+            category: 'DROP',
+            accountId: this.account.id,
+            streamer: name,
+          },
+        );
         switched = true;
-      } else if (!state.logged) {
-        state.logged = true;
-        log('warn', `⚠️ Дроп-прогресс «${name}» не меняется ${Math.round(stallMs / 60_000)} мин — альтернативного канала в эфире нет, ставлю кампанию на паузу 30 мин`, {
-          category: 'DROP',
-          accountId: this.account.id,
-          streamer: name,
-        });
-        this.drops.pauseCampaign(campaignId, 30);
+      } else {
+        // Нет живого альтернативного канала — пауза с экспоненциальным backoff:
+        // 30 → 60 → 120 → 240 мин. Повторный застой логируем как ошибку.
+        const pauseMinutes = Math.min(240, 30 * 2 ** Math.min(attempt - 1, 3));
+        const shouldLog = !state.logged || attempt > 1;
+        if (shouldLog) {
+          state.logged = true;
+          log(
+            attempt > 1 ? 'error' : 'warn',
+            `⚠️ Дроп-прогресс «${name}» не меняется ${Math.round(stallMs / 60_000)} мин — ${attempt > 1 ? `повторный застой (№${attempt}), ` : ''}альтернативного канала в эфире нет, ставлю кампанию на паузу ${pauseMinutes} мин`,
+            {
+              category: 'DROP',
+              accountId: this.account.id,
+              streamer: name,
+            },
+          );
+        }
+        state.since = now;
+        state.attempts = attempt;
+        this.drops.pauseCampaign(campaignId, pauseMinutes);
         this.targetsUntil = 0;
       }
+    }
+
+    // Старые записи эскалации (больше 2 ч без застоя и без цели) не держим.
+    for (const [campaignId, esc] of [...this.dropEscalation.entries()]) {
+      if (now - esc.lastStallAt > 2 * 60 * 60_000) this.dropEscalation.delete(campaignId);
     }
 
     return switched;
@@ -1044,7 +1288,29 @@ export class AccountRuntime {
     this.chat.syncChannels(this.prioritize(chatLogins, channels));
 
     await this.refreshDrops();
+    await this.refreshRewards();
     void this.refreshStreakCounts().catch(() => undefined);
+  }
+
+  /** Учёт квестов и бейджей Twitch: каталог (кеш 6 ч) + прогресс, не чаще rewardsRefreshSeconds. */
+  async refreshRewards(): Promise<void> {
+    if (this.stopped) return;
+    const track = this.config.minerSettings?.trackRewards !== false;
+    const steer = this.config.minerSettings?.steerRewards !== false;
+    if (!track && !steer) return;
+
+    const intervalMs =
+      Math.max(120, Number(this.config.minerSettings?.rewardsRefreshSeconds ?? 300)) * 1000;
+    if (Date.now() - this.lastRewardsAt < intervalMs) return;
+    this.lastRewardsAt = Date.now();
+
+    try {
+      await this.rewards.refresh(this.gql, this.account.username);
+    } catch (err) {
+      log('warn', `[${this.account.username}] rewards: ${(err as Error).message}`, {
+        accountId: this.account.id,
+      });
+    }
   }
 
   /** Сверка счётчиков стриков с Twitch (RewardList), не чаще раза в 30 минут на канал. */
@@ -2076,8 +2342,41 @@ export class AccountRuntime {
 export class MinerManager {
   private runtimes = new Map<string, AccountRuntime>();
   private syncChain: Promise<void> = Promise.resolve();
+  /** Backoff и эскалация при неудачном старте рантайма аккаунта. */
+  private startFailures = new Map<string, { failures: number; nextAt: number; alertLevel: number }>();
 
   constructor(private readonly deps: MinerDeps) {}
+
+  /** Слоты просмотра аккаунта (для /api/watch/slots). */
+  watchSlotsStatus(accountId: string) {
+    const runtime = this.runtimes.get(accountId);
+    return runtime ? runtime.watchSlotsStatus() : null;
+  }
+
+  /** Закрепить каналы за слотами 1/2; null — авто. */
+  async setWatchSlots(accountId: string, slots: unknown) {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime) throw new Error('Аккаунт не запущен');
+    return runtime.setWatchSlots(slots);
+  }
+
+  async swapWatchSlots(accountId: string) {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime) throw new Error('Аккаунт не запущен');
+    return runtime.swapWatchSlots();
+  }
+
+  async clearWatchSlots(accountId: string) {
+    const runtime = this.runtimes.get(accountId);
+    if (!runtime) throw new Error('Аккаунт не запущен');
+    return runtime.clearWatchSlots();
+  }
+
+  /** Сводка по квестам/бейджам аккаунта. */
+  rewardsStatus(accountId: string) {
+    const runtime = this.runtimes.get(accountId);
+    return runtime ? runtime.rewards.summary() : null;
+  }
 
   /** Получен ли WATCH_STREAK за текущий стрим канала (для ручной установки стрика). */
   isStreakAwarded(accountId: string, login: string): boolean {
@@ -2157,15 +2456,46 @@ export class MinerManager {
         continue;
       }
 
+      // После сбоя старта не долбим Twitch каждые 30 секунд: backoff 30 с → 10 мин.
+      const fail = this.startFailures.get(account.id);
+      if (fail && Date.now() < fail.nextAt) continue;
+
       const runtime = new AccountRuntime(account, config, this.deps);
       this.runtimes.set(account.id, runtime);
       try {
         await runtime.start();
+        this.startFailures.delete(account.id);
       } catch (err) {
         this.runtimes.delete(account.id);
-        log('error', `[${account.username}] не удалось запустить монитор: ${(err as Error).message}`, {
-          accountId: account.id,
+        const failures = (fail?.failures ?? 0) + 1;
+        const delay = Math.min(10 * 60_000, 30_000 * 2 ** (failures - 1));
+        const nextAt = Date.now() + delay + Math.round(Math.random() * 2000);
+        const level = failures >= 5 ? 2 : failures >= 3 ? 1 : 0;
+        const prevLevel = fail?.alertLevel ?? 0;
+        this.startFailures.set(account.id, {
+          failures,
+          nextAt,
+          alertLevel: Math.max(level, prevLevel),
         });
+        const reason = (err as Error).message;
+        const waitSec = Math.round(delay / 1000);
+
+        if (level > prevLevel) {
+          // Эскалация: 3-я неудача — предупреждение, 5-я — ошибка.
+          log(
+            level === 1 ? 'warn' : 'error',
+            level === 1
+              ? `⚠️ [${account.username}] монитор не запускается (${failures} попытки подряд): ${reason} · повтор через ${waitSec} с (backoff до 10 мин)`
+              : `⚠️ [${account.username}] монитор не запускается (${failures} неудач подряд): ${reason} · проверьте токен/сеть/прокси, повторы с backoff до 10 мин`,
+            { accountId: account.id, connectionProblem: true, service: 'Twitch' },
+          );
+        } else if (failures === 1 || failures === 2) {
+          log(
+            'warn',
+            `[${account.username}] не удалось запустить монитор (попытка ${failures}): ${reason} · повтор через ${waitSec} с`,
+            { accountId: account.id },
+          );
+        }
       }
     }
 
@@ -2173,6 +2503,10 @@ export class MinerManager {
       if (wanted.has(accountId)) continue;
       runtime.stop();
       this.runtimes.delete(accountId);
+    }
+    // Аккаунт выключен/удалён — сбрасываем и его backoff, чтобы ручной старт был сразу.
+    for (const accountId of [...this.startFailures.keys()]) {
+      if (!wanted.has(accountId)) this.startFailures.delete(accountId);
     }
   }
 

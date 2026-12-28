@@ -618,6 +618,200 @@ const UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
   },
 };
 
+/** Переводы новых блоков (слоты, графики дохода, квесты, новые события Telegram). */
+const EXTRA_UI_DICT: Record<Exclude<Language, 'ru'>, Record<string, string>> = {
+  en: {
+    'Слоты просмотра (2)': 'Watch slots (2)',
+    'Ручное закрепление': 'Manual pins',
+    'Авто (приоритет)': 'Auto (priority)',
+    '⇄ Обменять': '⇄ Swap',
+    'Авто': 'Auto',
+    'Слот': 'Slot',
+    'Слот 1': 'Slot 1',
+    'Слот 2': 'Slot 2',
+    'Что реально смотрится сейчас': 'Currently watched',
+    'Канал для слота 1': 'Channel for slot 1',
+    'Канал для слота 2': 'Channel for slot 2',
+    'Авто (очередь)': 'Auto (queue)',
+    '🎯 Квесты Twitch:': '🎯 Twitch quests:',
+    'Доход и статистика поинтов': 'Earnings and points stats',
+    'Период графика': 'Chart period',
+    '1 ч': '1h',
+    '24 ч': '24h',
+    '7 дн.': '7d',
+    '30 дн.': '30d',
+    'Получено за период': 'Earned in period',
+    'Проиграно за период': 'Lost in period',
+    'Чистыми за период': 'Net in period',
+    'Учёт квестов и бейджей Twitch': 'Track Twitch quests and badges',
+    'Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.':
+      'Follows global quests (RewardCampaigns/RewardProgress): logs quest start, 25/50/75% milestones, completion and new badges.',
+    'Приоритет watch-minute квестов': 'Prioritize watch-minute quests',
+    'Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.':
+      'If streaks and drops leave a slot free, it goes to a live channel playing a game from an unfinished quest. Sitewide quests progress on their own and do not take a slot.',
+    'Прогресс квестов Twitch (REWARD_PROGRESS)': 'Twitch quest progress (REWARD_PROGRESS)',
+    'Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)':
+      'Quest start, 25/50/75% milestones and completion for global watch quests (Twitch badges)',
+    'Получен бейдж Twitch (BADGE_EARNED)': 'Twitch badge earned (BADGE_EARNED)',
+    'Аккаунт получил новый глобальный бейдж Twitch за квест': 'The account earned a new global Twitch badge from a quest',
+    'Проблема с подключением / токеном (CONNECTION_PROBLEM)': 'Connection / token problem (CONNECTION_PROBLEM)',
+    'Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток':
+      'Escalation: PubSub down for 5/15 min, or OAuth token / monitor fails to start after several attempts',
+  },
+  es: {
+    'Слоты просмотра (2)': 'Ranuras de visualización (2)',
+    'Ручное закрепление': 'Fijación manual',
+    'Авто (приоритет)': 'Auto (prioridad)',
+    '⇄ Обменять': '⇄ Intercambiar',
+    'Авто': 'Auto',
+    'Слот': 'Ranura',
+    'Слот 1': 'Ranura 1',
+    'Слот 2': 'Ranura 2',
+    'Что реально смотрится сейчас': 'Se está viendo ahora',
+    'Канал для слота 1': 'Canal para la ranura 1',
+    'Канал для слота 2': 'Canal para la ranura 2',
+    'Авто (очередь)': 'Auto (cola)',
+    '🎯 Квесты Twitch:': '🎯 Misiones de Twitch:',
+    'Доход и статистика поинтов': 'Ingresos y estadísticas de puntos',
+    'Период графика': 'Periodo del gráfico',
+    '1 ч': '1 h',
+    '24 ч': '24 h',
+    '7 дн.': '7 d',
+    '30 дн.': '30 d',
+    'Получено за период': 'Ganado en el periodo',
+    'Проиграно за период': 'Perdido en el periodo',
+    'Чистыми за период': 'Neto en el periodo',
+    'Учёт квестов и бейджей Twitch': 'Seguir misiones e insignias de Twitch',
+    'Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.':
+      'Sigue las misiones globales (RewardCampaigns/RewardProgress): registra el inicio, los hitos 25/50/75 %, la finalización y las nuevas insignias.',
+    'Приоритет watch-minute квестов': 'Priorizar misiones de minutos vistos',
+    'Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.':
+      'Si las rachas y los drops dejan una ranura libre, se asigna a un canal en directo con un juego de una misión sin terminar. Las misiones generales (sitewide) avanzan solas y no ocupan ranura.',
+    'Прогресс квестов Twitch (REWARD_PROGRESS)': 'Progreso de misiones de Twitch (REWARD_PROGRESS)',
+    'Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)':
+      'Inicio, hitos 25/50/75 % y finalización de misiones globales de visualización (insignias de Twitch)',
+    'Получен бейдж Twitch (BADGE_EARNED)': 'Insignia de Twitch obtenida (BADGE_EARNED)',
+    'Аккаунт получил новый глобальный бейдж Twitch за квест': 'La cuenta obtuvo una nueva insignia global de Twitch por una misión',
+    'Проблема с подключением / токеном (CONNECTION_PROBLEM)': 'Problema de conexión / token (CONNECTION_PROBLEM)',
+    'Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток':
+      'Escalado: PubSub caído 5/15 min, o el token OAuth / monitor no arranca tras varios intentos',
+  },
+  de: {
+    'Слоты просмотра (2)': 'Watch-Slots (2)',
+    'Ручное закрепление': 'Manuelle Zuweisung',
+    'Авто (приоритет)': 'Auto (Priorität)',
+    '⇄ Обменять': '⇄ Tauschen',
+    'Авто': 'Auto',
+    'Слот': 'Slot',
+    'Слот 1': 'Slot 1',
+    'Слот 2': 'Slot 2',
+    'Что реально смотрится сейчас': 'Wird gerade geschaut',
+    'Канал для слота 1': 'Kanal für Slot 1',
+    'Канал для слота 2': 'Kanal für Slot 2',
+    'Авто (очередь)': 'Auto (Warteschlange)',
+    '🎯 Квесты Twitch:': '🎯 Twitch-Quests:',
+    'Доход и статистика поинтов': 'Einnahmen und Punkte-Statistik',
+    'Период графика': 'Zeitraum des Diagramms',
+    '1 ч': '1 Std.',
+    '24 ч': '24 Std.',
+    '7 дн.': '7 T.',
+    '30 дн.': '30 T.',
+    'Получено за период': 'Im Zeitraum verdient',
+    'Проиграно за период': 'Im Zeitraum verloren',
+    'Чистыми за период': 'Netto im Zeitraum',
+    'Учёт квестов и бейджей Twitch': 'Twitch-Quests und Abzeichen verfolgen',
+    'Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.':
+      'Verfolgt globale Quests (RewardCampaigns/RewardProgress): protokolliert Start, 25/50/75 %-Meilensteine, Abschluss und neue Abzeichen.',
+    'Приоритет watch-minute квестов': 'Watch-Minuten-Quests bevorzugen',
+    'Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.':
+      'Wenn Streaks und Drops einen Slot freilassen, geht er an einen Live-Kanal mit einem Spiel aus einer offenen Quest. Seitenweite Quests laufen von selbst und belegen keinen Slot.',
+    'Прогресс квестов Twitch (REWARD_PROGRESS)': 'Twitch-Quest-Fortschritt (REWARD_PROGRESS)',
+    'Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)':
+      'Start, 25/50/75 %-Meilensteine und Abschluss globaler Watch-Quests (Twitch-Abzeichen)',
+    'Получен бейдж Twitch (BADGE_EARNED)': 'Twitch-Abzeichen erhalten (BADGE_EARNED)',
+    'Аккаунт получил новый глобальный бейдж Twitch за квест': 'Das Konto hat ein neues globales Twitch-Abzeichen aus einer Quest erhalten',
+    'Проблема с подключением / токеном (CONNECTION_PROBLEM)': 'Verbindungs-/Token-Problem (CONNECTION_PROBLEM)',
+    'Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток':
+      'Eskalation: PubSub 5/15 Min. getrennt oder OAuth-Token/Monitor startet nach mehreren Versuchen nicht',
+  },
+  zh: {
+    'Слоты просмотра (2)': '观看槽位（2）',
+    'Ручное закрепление': '手动固定',
+    'Авто (приоритет)': '自动（按优先级）',
+    '⇄ Обменять': '⇄ 交换',
+    'Авто': '自动',
+    'Слот': '槽位',
+    'Слот 1': '槽位 1',
+    'Слот 2': '槽位 2',
+    'Что реально смотрится сейчас': '当前正在观看',
+    'Канал для слота 1': '槽位 1 的频道',
+    'Канал для слота 2': '槽位 2 的频道',
+    'Авто (очередь)': '自动（排队）',
+    '🎯 Квесты Twitch:': '🎯 Twitch 任务：',
+    'Доход и статистика поинтов': '收益与积分统计',
+    'Период графика': '图表周期',
+    '1 ч': '1 小时',
+    '24 ч': '24 小时',
+    '7 дн.': '7 天',
+    '30 дн.': '30 天',
+    'Получено за период': '期间获得',
+    'Проиграно за период': '期间损失',
+    'Чистыми за период': '期间净收益',
+    'Учёт квестов и бейджей Twitch': '跟踪 Twitch 任务和徽章',
+    'Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.':
+      '跟踪全球任务（RewardCampaigns/RewardProgress）：记录任务开始、25/50/75% 里程碑、完成和新徽章。',
+    'Приоритет watch-minute квестов': '优先观看分钟任务',
+    'Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.':
+      '如果连击和掉宝没有占满槽位，空闲槽位会给正在玩未完成任务游戏的直播频道。全站任务（sitewide）会自动推进，不占用槽位。',
+    'Прогресс квестов Twitch (REWARD_PROGRESS)': 'Twitch 任务进度（REWARD_PROGRESS）',
+    'Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)':
+      '全球观看任务的开始、25/50/75% 里程碑和完成（Twitch 徽章）',
+    'Получен бейдж Twitch (BADGE_EARNED)': '已获得 Twitch 徽章（BADGE_EARNED）',
+    'Аккаунт получил новый глобальный бейдж Twitch за квест': '账号通过任务获得了新的全球 Twitch 徽章',
+    'Проблема с подключением / токеном (CONNECTION_PROBLEM)': '连接/令牌问题（CONNECTION_PROBLEM）',
+    'Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток':
+      '升级提醒：PubSub 断开 5/15 分钟，或 OAuth 令牌/监控多次启动失败',
+  },
+  fr: {
+    'Слоты просмотра (2)': 'Emplacements de visionnage (2)',
+    'Ручное закрепление': 'Épinglage manuel',
+    'Авто (приоритет)': 'Auto (priorité)',
+    '⇄ Обменять': '⇄ Échanger',
+    'Авто': 'Auto',
+    'Слот': 'Emplacement',
+    'Слот 1': 'Emplacement 1',
+    'Слот 2': 'Emplacement 2',
+    'Что реально смотрится сейчас': 'Actuellement regardé',
+    'Канал для слота 1': 'Chaîne pour l’emplacement 1',
+    'Канал для слота 2': 'Chaîne pour l’emplacement 2',
+    'Авто (очередь)': 'Auto (file)',
+    '🎯 Квесты Twitch:': '🎯 Quêtes Twitch :',
+    'Доход и статистика поинтов': 'Revenus et statistiques de points',
+    'Период графика': 'Période du graphique',
+    '1 ч': '1 h',
+    '24 ч': '24 h',
+    '7 дн.': '7 j',
+    '30 дн.': '30 j',
+    'Получено за период': 'Gagné sur la période',
+    'Проиграно за период': 'Perdu sur la période',
+    'Чистыми за период': 'Net sur la période',
+    'Учёт квестов и бейджей Twitch': 'Suivre les quêtes et badges Twitch',
+    'Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.':
+      'Suit les quêtes globales (RewardCampaigns/RewardProgress) : journalise le début, les paliers 25/50/75 %, la fin et les nouveaux badges.',
+    'Приоритет watch-minute квестов': 'Prioriser les quêtes en minutes de visionnage',
+    'Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.':
+      'Si les séries et les drops laissent un emplacement libre, il va à une chaîne en direct dont le jeu correspond à une quête inachevée. Les quêtes générales (sitewide) avancent seules et ne prennent pas d’emplacement.',
+    'Прогресс квестов Twitch (REWARD_PROGRESS)': 'Progression des quêtes Twitch (REWARD_PROGRESS)',
+    'Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)':
+      'Début, paliers 25/50/75 % et fin des quêtes globales de visionnage (badges Twitch)',
+    'Получен бейдж Twitch (BADGE_EARNED)': 'Badge Twitch obtenu (BADGE_EARNED)',
+    'Аккаунт получил новый глобальный бейдж Twitch за квест': 'Le compte a obtenu un nouveau badge global Twitch grâce à une quête',
+    'Проблема с подключением / токеном (CONNECTION_PROBLEM)': 'Problème de connexion / token (CONNECTION_PROBLEM)',
+    'Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток':
+      'Escalade : PubSub coupé 5/15 min, ou jeton OAuth / moniteur qui ne démarre pas après plusieurs essais',
+  },
+};
+
 const translatedNodes = new Set<Text>();
 const nodeOriginals = new WeakMap<Text, string>();
 const nodeLastTranslated = new WeakMap<Text, string>();
@@ -628,7 +822,13 @@ const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA']);
 function lookup(text: string, lang: Language): string | null {
   if (lang === 'ru') return null;
   // Если для языка нет фразы — показываем английскую, а не русскую.
-  return UI_DICT[lang]?.[text] ?? UI_DICT.en[text] ?? null;
+  return (
+    UI_DICT[lang]?.[text] ??
+    EXTRA_UI_DICT[lang]?.[text] ??
+    UI_DICT.en[text] ??
+    EXTRA_UI_DICT.en[text] ??
+    null
+  );
 }
 
 function translateTextNode(node: Text, lang: Language): void {

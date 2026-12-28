@@ -463,6 +463,22 @@ export const TELEGRAM_EVENTS_LIST = [
     badgeColor: "bg-orange-500/20 text-orange-300 border-orange-500/30",
   },
   {
+    id: "REWARD_PROGRESS",
+    code: "Events.REWARD_PROGRESS",
+    name: "Прогресс квестов Twitch (REWARD_PROGRESS)",
+    category: "🎁 Бонусы и Дропы",
+    description: "Старт, пороги 25/50/75% и завершение глобальных квестов за просмотр (бейджи Twitch)",
+    badgeColor: "bg-violet-500/20 text-violet-300 border-violet-500/30",
+  },
+  {
+    id: "BADGE_EARNED",
+    code: "Events.BADGE_EARNED",
+    name: "Получен бейдж Twitch (BADGE_EARNED)",
+    category: "🎁 Бонусы и Дропы",
+    description: "Аккаунт получил новый глобальный бейдж Twitch за квест",
+    badgeColor: "bg-violet-500/20 text-violet-300 border-violet-500/30",
+  },
+  {
     id: "STREAK",
     code: "Events.STREAK",
     name: "Серия просмотров (+450 pts)",
@@ -487,6 +503,14 @@ export const TELEGRAM_EVENTS_LIST = [
     badgeColor: "bg-rose-500/20 text-rose-300 border-rose-500/30",
   },
   {
+    id: "CONNECTION_PROBLEM",
+    code: "Events.CONNECTION_PROBLEM",
+    name: "Проблема с подключением / токеном (CONNECTION_PROBLEM)",
+    category: "📡 Стримы и эфир",
+    description: "Эскалация: PubSub не подключён 5/15 мин, OAuth-токен или монитор не запускаются после нескольких попыток",
+    badgeColor: "bg-rose-500/20 text-rose-300 border-rose-500/30",
+  },
+  {
     id: "CHAT_MENTION",
     code: "Events.CHAT_MENTION",
     name: "Упоминание ника в чате (@tag)",
@@ -506,6 +530,10 @@ export interface MinerSettings {
   watchOrder?: "POINTS_DESC" | "POINTS_ASC" | "FOLLOWED_NEW" | "FOLLOWED_OLD" | "RANDOM" | "CUSTOM";
   /** Ручной порядок каналов (логины) для watchOrder=CUSTOM. */
   watchOrderCustom?: string[];
+  /** Учёт глобальных квестов и бейджей Twitch. */
+  trackRewards?: boolean;
+  /** Отдавать свободный слот под watch-minute квест (когда стрики и дропы не активны). */
+  steerRewards?: boolean;
   followersOrder: "ASC" | "DESC";
   claimDropsStartup: boolean;
   enableAnalytics: boolean;
@@ -634,6 +662,8 @@ export const WebPanelSimulator: React.FC = () => {
       priority: ["STREAK", "DROPS", "ORDER"],
       language: "ru",
       timezone: "Europe/Moscow",
+      trackRewards: true,
+      steerRewards: true,
       followersOrder: "ASC",
       claimDropsStartup: false,
       enableAnalytics: false,
@@ -792,7 +822,10 @@ export const WebPanelSimulator: React.FC = () => {
   const [pointsDaily, setPointsDaily] = useState<any>(null);
   const [pointsDailyLoading, setPointsDailyLoading] = useState<boolean>(false);
   const [pointsDailyDay, setPointsDailyDay] = useState<string | null>(null);
+  const [pointsRange, setPointsRange] = useState<"1h" | "24h" | "7d" | "30d">("30d");
   const pointsChartRef = useRef<HTMLDivElement | null>(null);
+  const [watchSlots, setWatchSlots] = useState<any>(null);
+  const [watchSlotsBusy, setWatchSlotsBusy] = useState<boolean>(false);
   const [disabledDropsList, setDisabledDropsList] = useState<
     Array<{
       campaignId: string;
@@ -2553,33 +2586,66 @@ export const WebPanelSimulator: React.FC = () => {
     };
   }, [selectedAccount?.id]);
 
-  // Ежедневная статистика поинтов (открывается по клику на «+X points за сегодня»).
+  // Доход за интервал 1 ч / 24 ч / 7 дн. / 30 дн. (открывается по клику на «+X points за сегодня»).
   useEffect(() => {
     if (!showPointsStats) return;
     const accountId = selectedAccount?.id;
     if (!accountId) return;
 
     let cancelled = false;
-    setPointsDailyLoading(true);
-    (async () => {
+    const load = async (showLoading: boolean) => {
+      if (showLoading) setPointsDailyLoading(true);
       try {
-        const res = await fetch(`/api/stats/daily?accountId=${encodeURIComponent(accountId)}&days=30`);
+        const res = await fetch(
+          `/api/stats/earnings?accountId=${encodeURIComponent(accountId)}&range=${pointsRange}`,
+        );
         const data = await res.json();
         if (cancelled || !data.success) return;
         setPointsDaily(data);
-        const days = Array.isArray(data.days) ? data.days : [];
-        setPointsDailyDay(days.length ? days[days.length - 1].date : null);
+        const buckets = Array.isArray(data.buckets) ? data.buckets : [];
+        setPointsDailyDay((prev) => {
+          if (prev && buckets.some((b: any) => b.key === prev)) return prev;
+          return buckets.length ? buckets[buckets.length - 1].key : null;
+        });
       } catch {
-        if (!cancelled) setPointsDaily(null);
+        if (!cancelled && showLoading) setPointsDaily(null);
       } finally {
-        if (!cancelled) setPointsDailyLoading(false);
+        if (!cancelled && showLoading) setPointsDailyLoading(false);
       }
-    })();
-
+    };
+    void load(true);
+    // Пока окно открыто — подтягиваем свежие начисления раз в минуту.
+    const timer = setInterval(() => void load(false), 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
-  }, [showPointsStats, selectedAccount?.id]);
+  }, [showPointsStats, selectedAccount?.id, pointsRange]);
+
+  // Слоты просмотра: ручное закрепление/обмен и текущие цели + квесты Twitch.
+  useEffect(() => {
+    const accountId = selectedAccount?.id;
+    if (!accountId) {
+      setWatchSlots(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/watch/slots?accountId=${encodeURIComponent(accountId)}`);
+        const data = await res.json();
+        if (!cancelled && data.success) setWatchSlots(data);
+      } catch {
+        // некритично — следующий опрос обновит
+      }
+    };
+    void load();
+    const timer = setInterval(load, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedAccount?.id]);
 
   // Актуальный срез дропов: подтягиваем сразу и периодически, не полагаясь только на WS.
   useEffect(() => {
@@ -2733,6 +2799,29 @@ export const WebPanelSimulator: React.FC = () => {
         },
         ...prev,
       ]);
+    }
+  };
+
+  // Ручное закрепление слотов просмотра, обмен слотов и возврат к авто-режиму.
+  const handleWatchSlotsAction = async (payload: {
+    slots?: Array<string | null>;
+    action?: "swap" | "clear";
+  }) => {
+    const accountId = selectedAccount?.id;
+    if (!accountId || watchSlotsBusy) return;
+    setWatchSlotsBusy(true);
+    try {
+      const res = await fetch("/api/watch/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId, ...payload }),
+      });
+      const data = await res.json();
+      if (data.success) setWatchSlots(data);
+    } catch {
+      // следующий опрос вернёт актуальное состояние
+    } finally {
+      setWatchSlotsBusy(false);
     }
   };
 
@@ -3656,6 +3745,116 @@ export const WebPanelSimulator: React.FC = () => {
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* WATCH SLOTS: manual pin/swap + Twitch reward quests */}
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-white text-xs sm:text-sm flex items-center gap-1.5 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                    <span>Слоты просмотра (2)</span>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                        watchSlots && !watchSlots.auto
+                          ? "bg-amber-950/60 border-amber-800/60 text-amber-300"
+                          : "bg-slate-950 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      {watchSlots && !watchSlots.auto ? "Ручное закрепление" : "Авто (приоритет)"}
+                    </span>
+                  </h4>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleWatchSlotsAction({ action: "swap" })}
+                      disabled={watchSlotsBusy}
+                      title="Поменять слоты 1 и 2 местами"
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-purple-200 border border-slate-700 text-[10px] font-mono font-bold cursor-pointer transition"
+                    >
+                      ⇄ Обменять
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleWatchSlotsAction({ action: "clear" })}
+                      disabled={watchSlotsBusy || !watchSlots || watchSlots.auto}
+                      title="Вернуть авто-подбор по приоритету"
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 border border-slate-700 text-[10px] font-mono font-bold cursor-pointer transition"
+                    >
+                      Авто
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[0, 1].map((slot) => {
+                    const pin = watchSlots?.pins?.[slot] ?? "";
+                    const current = watchSlots?.slots?.[slot] ?? null;
+                    const options = Array.isArray(watchSlots?.available) ? watchSlots.available : [];
+                    return (
+                      <div key={slot} className="rounded-lg bg-slate-950 border border-slate-800 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                          <span className="text-slate-400 font-bold">Слот {slot + 1}</span>
+                          <span className="text-emerald-300 truncate" title="Что реально смотрится сейчас">
+                            {current ? `▶ ${current}` : "—"}
+                          </span>
+                        </div>
+                        <select
+                          value={String(pin).toLowerCase()}
+                          disabled={watchSlotsBusy}
+                          onChange={(e) => {
+                            const next = [watchSlots?.pins?.[0] ?? null, watchSlots?.pins?.[1] ?? null];
+                            next[slot] = e.target.value || null;
+                            void handleWatchSlotsAction({ slots: next });
+                          }}
+                          aria-label={`Канал для слота ${slot + 1}`}
+                          className="w-full h-8 bg-slate-900 border border-slate-700 rounded-lg px-2 text-[11px] font-mono text-purple-200 focus:border-purple-500 focus:outline-none"
+                        >
+                          <option value="">Авто (очередь)</option>
+                          {pin &&
+                            !options.some(
+                              (o: any) => String(o.login).toLowerCase() === String(pin).toLowerCase(),
+                            ) && <option value={String(pin).toLowerCase()}>{pin}</option>}
+                          {options.map((o: any) => (
+                            <option key={o.login} value={String(o.login).toLowerCase()}>
+                              {o.isLive ? "🟢" : "⚪"} {o.login}
+                              {o.game ? ` · ${o.game}` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+                {watchSlots?.rewards &&
+                ((watchSlots.rewards.targets ?? []).some((t: any) => !t.isSitewide) ||
+                  (watchSlots.rewards.inProgress ?? []).length > 0) ? (
+                  <div className="text-[10px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-violet-300 font-bold">🎯 Квесты Twitch:</span>
+                    {(() => {
+                      const questTargets = (watchSlots.rewards.targets ?? []).filter(
+                        (t: any) => !t.isSitewide,
+                      );
+                      const shown =
+                        questTargets.length > 0
+                          ? questTargets.slice(0, 2)
+                          : (watchSlots.rewards.inProgress ?? []).slice(0, 2);
+                      return shown.map((q: any, idx: number) => (
+                        <span
+                          key={`${q.campaignId}-${idx}`}
+                          className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-900/50 text-violet-200"
+                        >
+                          {q.campaignName}
+                          {q.gameName ? ` · ${q.gameName}` : ""}: {q.percent ?? 0}%
+                          {Number.isFinite(Number(q.goalMinutes)) && Number(q.goalMinutes) > 0
+                            ? ` (${q.watchedMinutes}/${q.goalMinutes} мин)`
+                            : ""}
+                        </span>
+                      ));
+                    })()}
+                    {watchSlots.rewards.badgesOwned > 0 && (
+                      <span>· бейджей: {watchSlots.rewards.badgesOwned}</span>
+                    )}
+                  </div>
+                ) : null}
               </div>
 
               {/* STREAMERS & CHANNEL POINTS TABLE WITH SEPARATE EXPANDABLE INDIVIDUAL CHANNEL GRAPH */}
@@ -4933,6 +5132,42 @@ export const WebPanelSimulator: React.FC = () => {
                         </div>
                       );
                     })()}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-slate-800">
+                      <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+                        <input
+                          type="checkbox"
+                          checked={minerSettings.trackRewards !== false}
+                          onChange={(e) => handleUpdateMinerSetting("trackRewards", e.target.checked)}
+                          className="w-4 h-4 accent-purple-500 mt-0.5 cursor-pointer shrink-0"
+                        />
+                        <div>
+                          <span className="font-bold text-white block text-xs">
+                            Учёт квестов и бейджей Twitch
+                          </span>
+                          <span className="text-[11px] text-slate-400 mt-0.5 block leading-snug">
+                            Следит за глобальными квестами (RewardCampaigns/RewardProgress): пишет в лог старт, пороги 25/50/75%, завершение и новые бейджи.
+                          </span>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer hover:border-slate-700 transition">
+                        <input
+                          type="checkbox"
+                          checked={minerSettings.steerRewards !== false}
+                          onChange={(e) => handleUpdateMinerSetting("steerRewards", e.target.checked)}
+                          className="w-4 h-4 accent-purple-500 mt-0.5 cursor-pointer shrink-0"
+                        />
+                        <div>
+                          <span className="font-bold text-white block text-xs">
+                            Приоритет watch-minute квестов
+                          </span>
+                          <span className="text-[11px] text-slate-400 mt-0.5 block leading-snug">
+                            Если стрики и дропы не занимают слот, свободный слот отдаётся живому каналу с игрой из незавершённого квеста. Общие квесты (sitewide) идут сами и слот не занимают.
+                          </span>
+                        </div>
+                      </label>
+                    </div>
                   </div>
 
                   {/* BLOCK 1.6: TIMEZONE FOR "TODAY" */}
@@ -7035,7 +7270,7 @@ export const WebPanelSimulator: React.FC = () => {
             <div className="flex justify-between items-center border-b border-slate-800 pb-3 gap-2">
               <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
                 <Coins className="w-4 h-4 text-amber-400" />
-                <span>Статистика поинтов по дням</span>
+                <span>Доход и статистика поинтов</span>
               </h3>
               <button
                 type="button"
@@ -7047,38 +7282,69 @@ export const WebPanelSimulator: React.FC = () => {
               </button>
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Период графика">
+              {(
+                [
+                  { id: "1h", label: "1 ч" },
+                  { id: "24h", label: "24 ч" },
+                  { id: "7d", label: "7 дн." },
+                  { id: "30d", label: "30 дн." },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={pointsRange === item.id}
+                  onClick={() => setPointsRange(item.id)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border cursor-pointer transition ${
+                    pointsRange === item.id
+                      ? "bg-purple-600/80 text-white border-purple-400 shadow"
+                      : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
             {pointsDailyLoading && !pointsDaily ? (
               <div className="py-10 text-center text-xs text-slate-400 font-mono">Загрузка статистики…</div>
             ) : !pointsDaily ? (
               <div className="py-10 text-center text-xs text-rose-300 font-mono">Не удалось загрузить статистику</div>
             ) : (
               (() => {
-                const days = (pointsDaily.days ?? []) as Array<{ date: string; earned: number; lost: number }>;
-                const maxVal = Math.max(1, ...days.map((d) => Math.max(d.earned, d.lost)));
-                const selected = days.find((d) => d.date === pointsDailyDay) ?? days[days.length - 1];
-                const net30 = Number(pointsDaily.totalEarned ?? 0) - Number(pointsDaily.totalLost ?? 0);
+                const buckets = (pointsDaily.buckets ?? []) as Array<{
+                  key: string;
+                  label: string;
+                  earned: number;
+                  lost: number;
+                  net: number;
+                }>;
+                const maxVal = Math.max(1, ...buckets.map((b) => Math.max(b.earned, b.lost)));
+                const selected = buckets.find((b) => b.key === pointsDailyDay) ?? buckets[buckets.length - 1];
+                const netPeriod = Number(pointsDaily.totalEarned ?? 0) - Number(pointsDaily.totalLost ?? 0);
                 const selectedNet = selected ? selected.earned - selected.lost : 0;
-                const fmtDate = (date: string) => date.split("-").reverse().join(".");
 
                 return (
                   <>
                     <div className="grid grid-cols-3 gap-2">
                       <div className="bg-slate-950 border border-emerald-900/50 rounded-xl p-2.5">
-                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Получено (30 дн.)</div>
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Получено за период</div>
                         <div className="text-sm sm:text-lg font-black font-mono text-emerald-400">
                           +{Number(pointsDaily.totalEarned ?? 0).toLocaleString()}
                         </div>
                       </div>
                       <div className="bg-slate-950 border border-rose-900/50 rounded-xl p-2.5">
-                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Проиграно (30 дн.)</div>
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Проиграно за период</div>
                         <div className="text-sm sm:text-lg font-black font-mono text-rose-400">
                           -{Number(pointsDaily.totalLost ?? 0).toLocaleString()}
                         </div>
                       </div>
                       <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
-                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Чистыми (30 дн.)</div>
-                        <div className={`text-sm sm:text-lg font-black font-mono ${net30 >= 0 ? "text-amber-300" : "text-rose-300"}`}>
-                          {net30 >= 0 ? "+" : ""}{net30.toLocaleString()}
+                        <div className="text-[9px] sm:text-[10px] text-slate-400 font-mono">Чистыми за период</div>
+                        <div className={`text-sm sm:text-lg font-black font-mono ${netPeriod >= 0 ? "text-amber-300" : "text-rose-300"}`}>
+                          {netPeriod >= 0 ? "+" : ""}{netPeriod.toLocaleString()}
                         </div>
                       </div>
                     </div>
@@ -7096,39 +7362,39 @@ export const WebPanelSimulator: React.FC = () => {
                     <div className="bg-slate-950 border border-slate-800 rounded-xl p-2 sm:p-3">
                       <div ref={pointsChartRef} className="overflow-x-auto no-scrollbar pb-1">
                         <div className="flex items-end gap-1 min-w-max px-1">
-                          {days.map((day) => {
-                            const active = selected?.date === day.date;
-                            const earnedH = day.earned > 0 ? Math.max(3, Math.round((day.earned / maxVal) * 112)) : 0;
-                            const lostH = day.lost > 0 ? Math.max(3, Math.round((day.lost / maxVal) * 112)) : 0;
+                          {buckets.map((bucket) => {
+                            const active = selected?.key === bucket.key;
+                            const earnedH = bucket.earned > 0 ? Math.max(3, Math.round((bucket.earned / maxVal) * 112)) : 0;
+                            const lostH = bucket.lost > 0 ? Math.max(3, Math.round((bucket.lost / maxVal) * 112)) : 0;
                             return (
                               <button
-                                key={day.date}
+                                key={bucket.key}
                                 type="button"
-                                onClick={() => setPointsDailyDay(day.date)}
+                                onClick={() => setPointsDailyDay(bucket.key)}
                                 className={`flex flex-col items-center gap-1 px-1 pt-1 rounded-lg cursor-pointer transition ${
                                   active ? "bg-slate-800/80 ring-1 ring-purple-500/50" : "hover:bg-slate-800/40"
                                 }`}
-                                title={`${fmtDate(day.date)}: +${day.earned.toLocaleString()} / -${day.lost.toLocaleString()}`}
+                                title={`${bucket.label}: +${bucket.earned.toLocaleString()} / -${bucket.lost.toLocaleString()}`}
                               >
                                 <div className="h-[116px] flex items-end gap-0.5">
-                                  {day.earned > 0 && (
+                                  {bucket.earned > 0 && (
                                     <div
                                       style={{ height: `${earnedH}px` }}
                                       className="w-2.5 sm:w-3 rounded-t bg-emerald-500"
                                     />
                                   )}
-                                  {day.lost > 0 && (
+                                  {bucket.lost > 0 && (
                                     <div
                                       style={{ height: `${lostH}px` }}
                                       className="w-2.5 sm:w-3 rounded-t bg-rose-500"
                                     />
                                   )}
-                                  {day.earned <= 0 && day.lost <= 0 && (
+                                  {bucket.earned <= 0 && bucket.lost <= 0 && (
                                     <div className="w-2.5 sm:w-3 h-[2px] rounded bg-slate-700" />
                                   )}
                                 </div>
                                 <span className={`text-[8px] sm:text-[9px] font-mono leading-none ${active ? "text-purple-300 font-bold" : "text-slate-500"}`}>
-                                  {day.date.slice(8, 10)}.{day.date.slice(5, 7)}
+                                  {bucket.label}
                                 </span>
                               </button>
                             );
@@ -7139,7 +7405,7 @@ export const WebPanelSimulator: React.FC = () => {
 
                     {selected && (
                       <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] sm:text-xs font-mono">
-                        <span className="text-white font-bold">{fmtDate(selected.date)}</span>
+                        <span className="text-white font-bold">{selected.label}</span>
                         <span className="text-emerald-400">Получено: +{selected.earned.toLocaleString()}</span>
                         <span className="text-rose-400">Проиграно: -{selected.lost.toLocaleString()}</span>
                         <span className={selectedNet >= 0 ? "text-amber-300" : "text-rose-300"}>

@@ -1110,6 +1110,64 @@ app.get('/api/stats/daily', async (req: Request, res: Response) => {
   });
 });
 
+/** Доход по интервалам 1 ч / 24 ч / 7 дн. / 30 дн. для графика в панели. */
+app.get('/api/stats/earnings', async (req: Request, res: Response) => {
+  const accountId = req.query.accountId ? String(req.query.accountId) : '';
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  const rangeRaw = String(req.query.range ?? '30d');
+  const range = (['1h', '24h', '7d', '30d'] as const).includes(rangeRaw as any)
+    ? (rangeRaw as '1h' | '24h' | '7d' | '30d')
+    : '30d';
+  await pointsStats.load();
+  await bets.load();
+  res.json({
+    success: true,
+    ...pointsStats.earningsReport(accountId, bets.lostBets(accountId), range),
+  });
+});
+
+/** Ручное закрепление слотов просмотра: GET — состояние, POST — закрепить/обменять/сбросить. */
+app.get('/api/watch/slots', (req: Request, res: Response) => {
+  const accountId = String(req.query.accountId ?? '');
+  const status = accountId ? miner.watchSlotsStatus(accountId) : null;
+  if (!status) {
+    fail(res, 404, 'Аккаунт не запущен');
+    return;
+  }
+  res.json({ success: true, ...status });
+});
+
+app.post('/api/watch/slots', async (req: Request, res: Response) => {
+  const { accountId, slots, action } = req.body ?? {};
+  if (!accountId) {
+    fail(res, 400, 'Нужен accountId');
+    return;
+  }
+  try {
+    let status;
+    if (action === 'swap') status = await miner.swapWatchSlots(String(accountId));
+    else if (action === 'clear') status = await miner.clearWatchSlots(String(accountId));
+    else status = await miner.setWatchSlots(String(accountId), slots);
+    res.json({ success: true, ...status });
+  } catch (err) {
+    fail(res, 500, errorMessage(err));
+  }
+});
+
+/** Сводка по квестам и бейджам Twitch для аккаунта. */
+app.get('/api/rewards/current', (req: Request, res: Response) => {
+  const accountId = String(req.query.accountId ?? '');
+  const rewards = accountId ? miner.rewardsStatus(accountId) : null;
+  if (!rewards) {
+    fail(res, 404, 'Аккаунт не запущен');
+    return;
+  }
+  res.json({ success: true, ...rewards });
+});
+
 /** Отдельный эндпоинт для «Общей статистики очков» в панели. */
 app.get('/api/stats/points', async (req: Request, res: Response) => {
   const accountId = req.query.accountId ? String(req.query.accountId) : '';

@@ -62,6 +62,49 @@ export interface ChannelCampaignProgress {
   startsAt: number | null;
 }
 
+/** Глобальная квест-кампания Twitch (бейджи/награды за просмотр). */
+export interface RewardCampaign {
+  id: string;
+  name: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  isSitewide: boolean;
+  gameId: string | null;
+  gameName: string | null;
+  groups: Array<{
+    id: string;
+    minuteWatchedGoal: number;
+    subsGoal: number;
+    rewards: string[];
+  }>;
+}
+
+export interface RewardGroupProgress {
+  campaignId: string;
+  groupId: string;
+  status: string;
+  currentMinutesWatched: number;
+}
+
+export interface RewardBadge {
+  setId: string;
+  version: string;
+  title: string;
+}
+
+/** Текущий прогресс по квест-кампаниям и полученные глобальные бейджи. */
+export interface RewardProgressSnapshot {
+  inProgress: RewardGroupProgress[];
+  completedCampaignIds: Set<string>;
+  earnedBadges: RewardBadge[];
+}
+
+const REWARD_CAMPAIGNS_QUERY =
+  'query RewardCampaigns { rewardCampaignsAvailableToUser { id name startsAt endsAt isSitewide game { id displayName } rewardGroups { id unlockRequirements { minuteWatchedGoal subsGoal } rewards { id name } } } }';
+
+const REWARD_PROGRESS_QUERY =
+  'query RewardProgress($login: String!) { currentUser { inventory { viewerRewardDropCampaignsInProgress { id rewardGroups { id self { status currentMinutesWatched } } } completedRewardCampaigns { id } } } channelViewer(userLogin: $login, channelLogin: $login) { earnedBadges { setID version title } } }';
+
 export interface StreamStatus {
   channelId: string;
   login: string;
@@ -512,6 +555,98 @@ export class TwitchGql {
         };
       })
       .filter((campaign) => campaign.campaignId);
+  }
+
+  /** Активные глобальные квест-кампании Twitch (бейджи/награды за просмотр). */
+  async fetchRewardCampaigns(): Promise<RewardCampaign[]> {
+    const [envelope] = await this.post<any>({
+      operationName: 'RewardCampaigns',
+      query: REWARD_CAMPAIGNS_QUERY,
+      variables: {},
+    });
+    if (envelope?.errors?.length) {
+      throw new GqlError(`RewardCampaigns: ${envelope.errors.map((e) => e.message).join('; ')}`);
+    }
+    const list = envelope?.data?.rewardCampaignsAvailableToUser;
+    if (!Array.isArray(list)) throw new GqlError('RewardCampaigns: Twitch не вернул список квестов');
+
+    return list
+      .map((campaign: any): RewardCampaign => {
+        const groups: any[] = Array.isArray(campaign?.rewardGroups) ? campaign.rewardGroups : [];
+        return {
+          id: String(campaign?.id ?? ''),
+          name: String(campaign?.name ?? ''),
+          startsAt: campaign?.startsAt ? String(campaign.startsAt) : null,
+          endsAt: campaign?.endsAt ? String(campaign.endsAt) : null,
+          isSitewide: Boolean(campaign?.isSitewide),
+          gameId: campaign?.game?.id ? String(campaign.game.id) : null,
+          gameName: campaign?.game?.displayName ? String(campaign.game.displayName) : null,
+          groups: groups
+            .map((group) => ({
+              id: String(group?.id ?? ''),
+              minuteWatchedGoal: Number(group?.unlockRequirements?.minuteWatchedGoal ?? 0) || 0,
+              subsGoal: Number(group?.unlockRequirements?.subsGoal ?? 0) || 0,
+              rewards: (Array.isArray(group?.rewards) ? group.rewards : [])
+                .map((reward: any) => String(reward?.name ?? ''))
+                .filter(Boolean),
+            }))
+            .filter((group) => group.id),
+        };
+      })
+      .filter((campaign) => campaign.id);
+  }
+
+  /** Прогресс квест-кампаний аккаунта и полученные бейджи (только чтение). */
+  async fetchRewardProgress(login: string): Promise<RewardProgressSnapshot> {
+    const [envelope] = await this.post<any>({
+      operationName: 'RewardProgress',
+      query: REWARD_PROGRESS_QUERY,
+      variables: { login: login.toLowerCase() },
+    });
+    if (envelope?.errors?.length) {
+      throw new GqlError(`RewardProgress: ${envelope.errors.map((e) => e.message).join('; ')}`);
+    }
+    const inventory = envelope?.data?.currentUser?.inventory;
+    if (!inventory) throw new GqlError('RewardProgress: Twitch не вернул инвентарь квестов');
+
+    const inProgress: RewardGroupProgress[] = [];
+    for (const campaign of Array.isArray(inventory.viewerRewardDropCampaignsInProgress)
+      ? inventory.viewerRewardDropCampaignsInProgress
+      : []) {
+      const campaignId = String(campaign?.id ?? '');
+      if (!campaignId) continue;
+      for (const group of Array.isArray(campaign?.rewardGroups) ? campaign.rewardGroups : []) {
+        const groupId = String(group?.id ?? '');
+        if (!groupId) continue;
+        const self = group?.self ?? {};
+        inProgress.push({
+          campaignId,
+          groupId,
+          status: String(self.status ?? 'IN_PROGRESS'),
+          currentMinutesWatched: Number(self.currentMinutesWatched ?? 0) || 0,
+        });
+      }
+    }
+
+    const completedCampaignIds = new Set<string>(
+      (Array.isArray(inventory.completedRewardCampaigns) ? inventory.completedRewardCampaigns : [])
+        .map((item: any) => String(item?.id ?? ''))
+        .filter(Boolean),
+    );
+
+    const earnedBadges: RewardBadge[] = (
+      Array.isArray(envelope?.data?.channelViewer?.earnedBadges)
+        ? envelope.data.channelViewer.earnedBadges
+        : []
+    )
+      .map((badge: any) => ({
+        setId: String(badge?.setID ?? badge?.setId ?? ''),
+        version: String(badge?.version ?? ''),
+        title: String(badge?.title ?? ''),
+      }))
+      .filter((badge: RewardBadge) => badge.setId);
+
+    return { inProgress, completedCampaignIds, earnedBadges };
   }
 
   /** Присоединиться к рейду (аналог JoinRaid в TCPM). */

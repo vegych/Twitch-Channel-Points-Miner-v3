@@ -71,6 +71,12 @@ export function defaultConfig(): PanelConfig {
       statusPollSeconds: 60,
       balanceRefreshSeconds: 600,
       dropsRefreshSeconds: 300,
+      /** Учёт глобальных квестов и бейджей Twitch (RewardCampaigns/RewardProgress). */
+      trackRewards: true,
+      /** Отдавать свободный слот (когда стрики и дропы не активны) под watch-minute квест. */
+      steerRewards: true,
+      /** Как часто опрашивать прогресс квестов, секунд. */
+      rewardsRefreshSeconds: 300,
       watchEnabled: true,
       watchTickSeconds: 20,
       /** Сколько секунд держим одну пару каналов, прежде чем менять. */

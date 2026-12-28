@@ -51,6 +51,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label}: награда принята, но игровой аккаунт не привязан',
     'log.dropFailed': '⚠️ Дроп {label} не выдан: {reason}',
     'log.dropEnding': '⏳ Кампания «{campaign}» заканчивается через {hours} ч — остались неполученные дропы',
+    'log.rewardStarted': '🎯 Квест Twitch начат: «{name}» ({watched}/{goal} мин)',
+    'log.rewardProgress': '🪙 Квест Twitch «{name}»: {percent}% ({watched}/{goal} мин)',
+    'log.rewardCompleted': '🏆 Квест Twitch завершён: «{name}»',
+    'log.badgeEarned': '🎖 Бейдж Twitch получен: «{title}»',
   },
   en: {
     'bot.panel': 'Open panel',
@@ -81,6 +85,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label}: reward accepted, but the game account is not linked',
     'log.dropFailed': '⚠️ Drop {label} was not granted: {reason}',
     'log.dropEnding': '⏳ Campaign "{campaign}" ends in {hours} h — unclaimed drops remain',
+    'log.rewardStarted': '🎯 Twitch quest started: "{name}" ({watched}/{goal} min)',
+    'log.rewardProgress': '🪙 Twitch quest "{name}": {percent}% ({watched}/{goal} min)',
+    'log.rewardCompleted': '🏆 Twitch quest completed: "{name}"',
+    'log.badgeEarned': '🎖 Twitch badge earned: "{title}"',
   },
   es: {
     'bot.panel': 'Abrir panel',
@@ -111,6 +119,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label}: recompensa aceptada, pero la cuenta del juego no está vinculada',
     'log.dropFailed': '⚠️ El drop {label} no se entregó: {reason}',
     'log.dropEnding': '⏳ La campaña «{campaign}» termina en {hours} h — quedan drops sin reclamar',
+    'log.rewardStarted': '🎯 Misión de Twitch iniciada: «{name}» ({watched}/{goal} min)',
+    'log.rewardProgress': '🪙 Misión de Twitch «{name}»: {percent}% ({watched}/{goal} min)',
+    'log.rewardCompleted': '🏆 Misión de Twitch completada: «{name}»',
+    'log.badgeEarned': '🎖 Insignia de Twitch obtenida: «{title}»',
   },
   de: {
     'bot.panel': 'Panel öffnen',
@@ -141,6 +153,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label}: Belohnung akzeptiert, aber das Spielkonto ist nicht verknüpft',
     'log.dropFailed': '⚠️ Drop {label} nicht vergeben: {reason}',
     'log.dropEnding': '⏳ Kampagne „{campaign}“ endet in {hours} Std. — noch nicht erhaltene Drops übrig',
+    'log.rewardStarted': '🎯 Twitch-Quest gestartet: „{name}“ ({watched}/{goal} Min.)',
+    'log.rewardProgress': '🪙 Twitch-Quest „{name}“: {percent}% ({watched}/{goal} Min.)',
+    'log.rewardCompleted': '🏆 Twitch-Quest abgeschlossen: „{name}“',
+    'log.badgeEarned': '🎖 Twitch-Abzeichen erhalten: „{title}“',
   },
   zh: {
     'bot.panel': '打开面板',
@@ -171,6 +187,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label}：奖励已接受，但游戏账号尚未绑定',
     'log.dropFailed': '⚠️ 掉落 {label} 未发放：{reason}',
     'log.dropEnding': '⏳ 活动「{campaign}」将在 {hours} 小时后结束 — 还有未领取的掉落',
+    'log.rewardStarted': '🎯 Twitch 任务已开始：「{name}」（{watched}/{goal} 分钟）',
+    'log.rewardProgress': '🪙 Twitch 任务「{name}」：{percent}%（{watched}/{goal} 分钟）',
+    'log.rewardCompleted': '🏆 Twitch 任务已完成：「{name}」',
+    'log.badgeEarned': '🎖 已获得 Twitch 徽章：「{title}」',
   },
   fr: {
     'bot.panel': 'Ouvrir le panneau',
@@ -201,6 +221,10 @@ const MESSAGES: Record<Language, Record<string, string>> = {
     'log.dropNotConnected': '📦 {label} : récompense acceptée, mais le compte de jeu n’est pas lié',
     'log.dropFailed': '⚠️ Le drop {label} n’a pas été accordé : {reason}',
     'log.dropEnding': '⏳ La campagne « {campaign} » se termine dans {hours} h — des drops non réclamés restent',
+    'log.rewardStarted': '🎯 Quête Twitch commencée : « {name} » ({watched}/{goal} min)',
+    'log.rewardProgress': '🪙 Quête Twitch « {name} » : {percent}% ({watched}/{goal} min)',
+    'log.rewardCompleted': '🏆 Quête Twitch terminée : « {name} »',
+    'log.badgeEarned': '🎖 Badge Twitch obtenu : « {title} »',
   },
 };
 

@@ -28,7 +28,12 @@ export interface ChatOptions {
   onMention?: (mention: { channel: string; user: string; text: string }) => void;
   /** Прокси-цепочка аккаунта для WebSocket. */
   getProxyChain?: () => Array<string | null>;
+  /** Диагностика переподключений IRC. */
+  onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
+
+const CHAT_RECONNECT_BASE_MS = 5000;
+const CHAT_RECONNECT_MAX_MS = 60_000;
 
 export class TwitchChat {
   private socket: WebSocket | null = null;
@@ -38,6 +43,7 @@ export class TwitchChat {
   private pendingJoins = new Set<string>();
   private joining = false;
   private closed = false;
+  private reconnectAttempts = 0;
 
   constructor(private readonly options: ChatOptions = {}) {}
 
@@ -54,6 +60,10 @@ export class TwitchChat {
     this.socket = socket;
 
     socket.on('open', () => {
+      if (this.reconnectAttempts >= 3) {
+        this.options.onLog?.('info', `Чат IRC снова подключён (попыток: ${this.reconnectAttempts})`);
+      }
+      this.reconnectAttempts = 0;
       const nick = `justinfan${Math.floor(10000 + Math.random() * 80000)}`;
       socket.send('CAP REQ :twitch.tv/tags\r\n');
       socket.send(`NICK ${nick}\r\n`);
@@ -66,10 +76,17 @@ export class TwitchChat {
     socket.on('close', () => {
       this.socket = null;
       if (!this.closed) {
+        const exponent = Math.min(this.reconnectAttempts, 4);
+        const delay = Math.min(CHAT_RECONNECT_MAX_MS, CHAT_RECONNECT_BASE_MS * 2 ** exponent) + Math.random() * 500;
+        this.reconnectAttempts += 1;
+        if (this.reconnectAttempts === 4) {
+          this.options.onLog?.('warn', 'Чат IRC не переподключается — захожу с backoff до 60 с');
+        }
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
           this.connect();
-        }, 5000);
+        }, delay);
+        this.reconnectTimer.unref?.();
       }
     });
 
@@ -151,6 +168,7 @@ export class TwitchChat {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    this.reconnectAttempts = 0;
     const socket = this.socket;
     this.socket = null;
     if (socket) {

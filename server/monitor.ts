@@ -35,8 +35,19 @@ export function deviceIdFor(account: AccountRecord): string {
   return stableDeviceId(`${account.id}:${account.username}`);
 }
 
+const TOKEN_RETRY_BASE_MS = 30_000;
+const TOKEN_RETRY_MAX_MS = 10 * 60_000;
+
+interface TokenRefreshState {
+  failures: number;
+  nextAt: number;
+  alertLevel: number;
+}
+
 export class AccountRegistry {
   private clients = new Map<string, TwitchGql>();
+  /** Backoff и эскалация при неудачном обновлении OAuth-токена. */
+  private tokenRefresh = new Map<string, TokenRefreshState>();
 
   constructor(private readonly store: ConfigStore) {}
 
@@ -92,12 +103,19 @@ export class AccountRegistry {
     return client;
   }
 
-  /** Обновляет токен заранее, а не после первого 401. */
+  /**
+   * Обновляет токен заранее, а не после первого 401.
+   * При сбоях Twitch OAuth — экспоненциальный backoff (30 с → 10 мин) и
+   * эскалация алертов: 3 неудачи — предупреждение, 5 — ошибка о переавторизации.
+   */
   async ensureFreshToken(account: AccountRecord): Promise<string | null> {
     const token = accountToken(account);
     const expiresAt = Number(account.tokenExpiresAt ?? 0);
     const needsRefresh = !token || (expiresAt > 0 && expiresAt - Date.now() < 5 * 60_000);
     if (!needsRefresh || !account.refreshToken) return token;
+
+    const state = this.tokenRefresh.get(account.id);
+    if (state && Date.now() < state.nextAt) return token;
 
     try {
       const set = await refreshAccessToken(account.refreshToken);
@@ -107,18 +125,55 @@ export class AccountRegistry {
         refreshToken: set.refreshToken ?? current.refreshToken,
         tokenExpiresAt: set.expiresAt,
       }));
-      log('success', `[${account.username}] OAuth-токен обновлён`, { accountId: account.id });
+      const recovered = state?.failures ?? 0;
+      this.tokenRefresh.delete(account.id);
+      log(
+        'success',
+        recovered > 0
+          ? `[${account.username}] OAuth-токен обновлён после ${recovered} неудачных попыток`
+          : `[${account.username}] OAuth-токен обновлён`,
+        { accountId: account.id },
+      );
       return set.accessToken;
     } catch (err) {
-      log('error', `[${account.username}] не удалось обновить токен: ${(err as Error).message}`, {
-        accountId: account.id,
-      });
+      const failures = (state?.failures ?? 0) + 1;
+      const delay = Math.min(TOKEN_RETRY_MAX_MS, TOKEN_RETRY_BASE_MS * 2 ** (failures - 1));
+      const nextAt = Date.now() + delay + Math.round(Math.random() * 2000);
+      const level = failures >= 5 ? 2 : failures >= 3 ? 1 : 0;
+      const prevLevel = state?.alertLevel ?? 0;
+      this.tokenRefresh.set(account.id, { failures, nextAt, alertLevel: Math.max(level, prevLevel) });
+      const reason = (err as Error).message;
+      const waitSec = Math.round(delay / 1000);
+
+      if (level > prevLevel) {
+        // Эскалация: 3-я неудача — предупреждение, 5-я — ошибка с подсказкой.
+        if (level === 1) {
+          log(
+            'warn',
+            `⚠️ [${account.username}] не удалось обновить OAuth-токен ${failures} раз подряд: ${reason} · повтор через ${waitSec} с (backoff до 10 мин)`,
+            { accountId: account.id, connectionProblem: true, service: 'OAuth' },
+          );
+        } else {
+          log(
+            'error',
+            `⚠️ [${account.username}] OAuth-токен не обновляется (${failures} неудач подряд): ${reason} · возможно, сессия отозвана — переавторизуйте аккаунт. Повторы с backoff до 10 мин`,
+            { accountId: account.id, connectionProblem: true, service: 'OAuth' },
+          );
+        }
+      } else if (failures === 1 || failures === 2) {
+        log(
+          'warn',
+          `[${account.username}] не удалось обновить OAuth-токен (попытка ${failures}): ${reason} · повтор через ${waitSec} с`,
+          { accountId: account.id },
+        );
+      }
       return token;
     }
   }
 
   forget(accountId: string): void {
     this.clients.delete(accountId);
+    this.tokenRefresh.delete(accountId);
   }
 }
 

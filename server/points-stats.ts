@@ -20,6 +20,8 @@ export interface PointsEvent {
   balance: number;
 }
 
+export type EarningsRange = '1h' | '24h' | '7d' | '30d';
+
 export interface HistoryPoint {
   date: string;
   fullTime: string;
@@ -151,6 +153,129 @@ export class PointsStats {
       totalEarned: out.reduce((sum, day) => sum + day.earned, 0),
       totalLost: out.reduce((sum, day) => sum + day.lost, 0),
       allTimeEarned: [...earned.values()].reduce((sum, value) => sum + value, 0),
+      allTimeLost,
+    };
+  }
+
+  /**
+   * Доход по интервалам 1 ч / 24 ч / 7 дн. / 30 дн.
+   * 1 ч — 12 корзин по 5 мин, 24 ч — 24 часовые корзины, 7/30 дн. — дни
+   * по выбранному часовому поясу. Проигрыши ставок приходят отдельным списком.
+   */
+  earningsReport(
+    accountId: string,
+    lostBets: Array<{ points: number; at: string }>,
+    range: EarningsRange = '30d',
+  ): {
+    range: EarningsRange;
+    buckets: Array<{
+      key: string;
+      label: string;
+      start: string;
+      end: string;
+      earned: number;
+      lost: number;
+      net: number;
+    }>;
+    totalEarned: number;
+    totalLost: number;
+    net: number;
+    allTimeEarned: number;
+    allTimeLost: number;
+  } {
+    const now = Date.now();
+    const events = this.events.filter((event) => event.accountId === accountId);
+    const allTimeEarned = events.reduce((sum, event) => sum + Math.max(0, event.delta), 0);
+    const allTimeLost = lostBets.reduce((sum, bet) => sum + Math.max(0, Number(bet.points) || 0), 0);
+
+    let buckets: Array<{
+      key: string;
+      label: string;
+      start: number;
+      end: number;
+      earned: number;
+      lost: number;
+    }>;
+
+    if (range === '1h' || range === '24h') {
+      const bucketMs = range === '1h' ? 5 * 60_000 : 60 * 60_000;
+      const count = range === '1h' ? 12 : 24;
+      const alignedNow = Math.floor(now / bucketMs) * bucketMs;
+      const firstStart = alignedNow - (count - 1) * bucketMs;
+      buckets = Array.from({ length: count }, (_, index) => {
+        const start = firstStart + index * bucketMs;
+        const label = moment(start).tz(this.timezone).format(range === '1h' ? 'HH:mm' : 'HH:00');
+        return {
+          key: new Date(start).toISOString(),
+          label,
+          start,
+          end: start + bucketMs,
+          earned: 0,
+          lost: 0,
+        };
+      });
+
+      const addAt = (atMs: number, kind: 'earned' | 'lost', points: number) => {
+        if (!Number.isFinite(atMs) || atMs < firstStart || atMs > alignedNow + bucketMs) return;
+        const index = Math.min(count - 1, Math.max(0, Math.floor((atMs - firstStart) / bucketMs)));
+        buckets[index][kind] += points;
+      };
+
+      for (const event of events) {
+        if (event.delta <= 0) continue;
+        addAt(Date.parse(event.at), 'earned', event.delta);
+      }
+      for (const bet of lostBets) {
+        addAt(Date.parse(bet.at), 'lost', Math.max(0, Number(bet.points) || 0));
+      }
+    } else {
+      const days = range === '7d' ? 7 : 30;
+      const today = moment().tz(this.timezone).startOf('day');
+      const list = Array.from({ length: days }, (_, index) => {
+        const day = today.clone().subtract(days - 1 - index, 'days');
+        const key = day.format('YYYY-MM-DD');
+        return {
+          key,
+          label: day.format('DD.MM'),
+          start: day.valueOf(),
+          end: day.clone().add(1, 'day').valueOf(),
+          earned: 0,
+          lost: 0,
+        };
+      });
+      const byDay = new Map(list.map((bucket) => [bucket.key, bucket]));
+
+      for (const event of events) {
+        if (event.delta <= 0) continue;
+        const bucket = byDay.get(this.dayKey(event.at));
+        if (bucket) bucket.earned += event.delta;
+      }
+      for (const bet of lostBets) {
+        const bucket = byDay.get(this.dayKey(bet.at));
+        if (bucket) bucket.lost += Math.max(0, Number(bet.points) || 0);
+      }
+      buckets = list;
+    }
+
+    const result = buckets.map((bucket) => ({
+      key: bucket.key,
+      label: bucket.label,
+      start: new Date(bucket.start).toISOString(),
+      end: new Date(bucket.end).toISOString(),
+      earned: bucket.earned,
+      lost: bucket.lost,
+      net: bucket.earned - bucket.lost,
+    }));
+    const totalEarned = result.reduce((sum, bucket) => sum + bucket.earned, 0);
+    const totalLost = result.reduce((sum, bucket) => sum + bucket.lost, 0);
+
+    return {
+      range,
+      buckets: result,
+      totalEarned,
+      totalLost,
+      net: totalEarned - totalLost,
+      allTimeEarned,
       allTimeLost,
     };
   }
